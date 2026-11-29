@@ -21,11 +21,12 @@ nc -vz 192.168.1.60 5000
 
 ## 1. Hent projektet
 
-Har du allerede mappen, så gå ind i den:
-
 ```bash
+git clone https://github.com/Fywqdk/MeshAuth.git
 cd MeshAuth
 ```
+
+Har du allerede mappen, så gå bare ind i den.
 
 ## 2. Konfigurér `.env`
 
@@ -90,7 +91,7 @@ Uden for tidsvinduet sender tjenesten intet. Den lytter kun efter adverts og gem
 - se alle noder med status og kendt rute,
 - følge tjenestens log live.
 
-Porten ændres med `WEB_PORT` i `.env`. Der er **ingen login**, så siden skal kun kunne nås fra dit eget netværk.
+Porten ændres med `WEB_PORT` i `.env`. Der er **ingen login**, så siden skal kun kunne nås fra dit eget netværk. Skal den ud på internettet, så sæt den bag en reverse proxy med login (fx Pangolin med godkendelse slået til). Proxyens target er almindelig `http://<maskinens IP>:8080`, ikke https.
 
 ## 6. Kør kommandoerne manuelt
 
@@ -133,22 +134,29 @@ docker compose up -d --build
 | `Permission denied: '/data/…'` | `data/` ejes af en anden bruger. Kør `sudo chown -R $(id -u):$(id -g) data` eller sæt `UID`/`GID` (trin 4). |
 | Tjekket starter på et forkert tidspunkt | Forkert `TZ`. Sæt `TZ=…` i miljøet eller i `docker-compose.yml`. |
 | Siden kan ikke åbnes | Tjek `docker compose ps` (porten skal stå som `0.0.0.0:8080->8080`) og din firewall. |
+| Siden virker på LAN, men ikke via proxy | Tjek fra proxyens maskine (fx Newt): `curl http://<IP>:8080/api/overview`. Target skal være `http`, og IP'en skal være den fulde LAN-IP, ikke `localhost`. |
 | Mange `no_answer` | Ingen rute kendt endnu (se `paths`), repeateren er på gammel firmware, eller ruten har ændret sig. Lad tjenesten lytte et døgn. |
 
 ## Proxmox LXC uden Docker
 
 `deploy/install-lxc.sh` installerer MeshAuth direkte i en Debian 12/13-LXC som en systemd-tjeneste. Fra Proxmox-værten:
 
-```bash
-pct push <id> deploy/install-lxc.sh /root/install-lxc.sh
-pct exec <id> -- bash /root/install-lxc.sh
-```
-
-Scriptet spørger efter companion-nodens IP. Du kan også hente det direkte i LXC'en:
+Inde i LXC'en, som root:
 
 ```bash
 apt-get update && apt-get install -y curl
 curl -fsSLo /root/install-lxc.sh https://raw.githubusercontent.com/Fywqdk/MeshAuth/main/deploy/install-lxc.sh
 bash /root/install-lxc.sh
 ```
- Kør scriptet igen for at opdatere. Se kommentaren øverst i scriptet for detaljer.
+
+Scriptet spørger efter companion-nodens IP. Bagefter:
+
+| Hvad | Hvor |
+|---|---|
+| Webinterface | `http://<LXC'ens IP>:8080/` |
+| Indstillinger | `/etc/meshauth/meshauth.env`, derefter `systemctl restart meshauth` |
+| Admin-listen | `/var/lib/meshauth/admins.csv` |
+| Log | `journalctl -u meshauth -f` |
+| Kommandoer | `meshauth status`, `meshauth check-now`, `meshauth listen 10` … |
+
+Kør scriptet igen for at opdatere. Indstillinger og data bevares. Se kommentaren øverst i scriptet for detaljer.

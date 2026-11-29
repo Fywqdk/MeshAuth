@@ -1,6 +1,6 @@
 # MeshAuth – verify MeshCore repeater owners
 
-Proves that someone controls a MeshCore repeater. A person gets a unique code (e.g. from a website), puts it in their repeater's *owner info*, and this service asks the repeater for its owner info at night. If the code is there, the row is marked `verified=true`.
+Proves that someone controls a MeshCore repeater. A person gets a unique code from the built-in web page (or your own website), puts it in their repeater's *owner info*, and this service asks the repeater for its owner info at night. If the code is there, the row is marked `verified=true`.
 
 ```
 admins.csv ──► for each pending row: owner request (direct route) ──► repeater
@@ -21,17 +21,17 @@ admins.csv ──► for each pending row: owner request (direct route) ──�
 
 The service serves a small page on `http://<host>:8080/` (`WEB_PORT`):
 
-- **Get a code:** paste the repeater's public key (and optionally a name or callsign) to get a 5-character code (letters and digits, without look-alikes like 0/O and 1/I/L), plus the exact `set owner.info …` command. One code per node: asking again for a pending node gives a new code and the old one stops working. A verified node can't get a new code.
+- **Get a code:** paste the repeater's public key, your name and optionally your companion ID (used as a user id) to get a 5-character code (letters and digits, without look-alikes like 0/O and 1/I/L), plus the exact `set owner.info …` command. One code per node, and it never changes: asking again shows the same code. The first person to ask is stored as the owner.
 - **Nodes:** every row in the CSV with status, owner, last check and whether a route is known. Codes are never shown in the list.
 - **Live log:** the service's log, including adverts as they are heard.
 
-There is no login. Keep it on the LAN, or put it behind a reverse proxy with authentication before it faces the internet.
+There is no login. Keep it on the LAN, or put it behind a reverse proxy with authentication (e.g. Pangolin, Authelia, Caddy with basic auth) before it faces the internet. The proxy target is plain `http://<host>:8080`.
 
 ## The CSV
 
 ```csv
 public_key,admin_code,verified
-1f2e3d4c…(64 hex),MA-7K3Q-9XPV,false
+1f2e3d4c…(64 hex),K7RTQ,false
 ```
 
 | column | who writes it | meaning |
@@ -54,12 +54,15 @@ The file is written atomically and re-read before each update, under an `flock` 
 Log in to the repeater as admin (app or serial console) and run:
 
 ```
-set owner.info <your text> MA-7K3Q-9XPV
+set owner.info <your name> K7RTQ
 ```
+
+Other text in owner info (location, antenna height, …) may stay. The code just has to be there as a word of its own. Once verified, you may remove it again.
 
 ## Setup
 
 ```bash
+git clone https://github.com/Fywqdk/MeshAuth.git && cd MeshAuth
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env              # set MESH_HOST (or MESH_CONNECTION=serial)
@@ -96,12 +99,17 @@ The CSV and the route cache live in `./data`. See [DOCKER.md](DOCKER.md) for a s
 
 ### In a Debian LXC (Proxmox)
 
-`deploy/install-lxc.sh` does everything below in one go on Debian 12/13: packages, user, venv, settings in `/etc/meshauth/meshauth.env`, data in `/var/lib/meshauth`, a `meshauth` CLI wrapper and the systemd unit. Run it again to update.
+`deploy/install-lxc.sh` does everything in the next section in one go on Debian 12/13: packages, user, venv, settings in `/etc/meshauth/meshauth.env`, data in `/var/lib/meshauth`, a `meshauth` CLI wrapper and the systemd unit. Run it again to update.
+
+Inside the container, as root:
 
 ```bash
-pct push <id> deploy/install-lxc.sh /root/install-lxc.sh   # on the Proxmox host
-pct exec <id> -- bash /root/install-lxc.sh
+apt-get update && apt-get install -y curl
+curl -fsSLo /root/install-lxc.sh https://raw.githubusercontent.com/Fywqdk/MeshAuth/main/deploy/install-lxc.sh
+bash /root/install-lxc.sh            # asks for the companion's IP; or: MESH_HOST=192.168.1.60 bash /root/install-lxc.sh
 ```
+
+Afterwards: web page on port 8080, settings in `/etc/meshauth/meshauth.env` (then `systemctl restart meshauth`), log with `journalctl -u meshauth -f`, and commands as `meshauth status`, `meshauth check-now` and so on.
 
 ### As a systemd service
 
@@ -121,6 +129,6 @@ pip install pytest && python -m pytest
 
 ## Limits
 
-- Multi-hop routes rest on the firmware's path encoding (verified against MeshCore source as of Nov 2026, incl. 2- and 3-byte path hashes) but have not been tested on air yet.
+- Multi-hop routes rest on the firmware's path encoding (checked against MeshCore source as of Nov 2026, incl. 2- and 3-byte path hashes). Verified on air on a 2-hop route; longer routes and 2-/3-byte hashes are not tested on air yet.
 - Repeaters rate-limit anonymous requests. That is one more reason the service asks each node at most a few times a night.
 - If a repeater's route changes between its last advert and the night, the request fails and is tried again the next night.
