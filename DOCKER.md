@@ -24,7 +24,7 @@ nc -vz 192.168.1.60 5000
 Har du allerede mappen, så gå ind i den:
 
 ```bash
-cd "/home/morten/Dokumenter/Claude projekter/MeshAuth"
+cd MeshAuth
 ```
 
 ## 2. Konfigurér `.env`
