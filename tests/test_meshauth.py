@@ -114,9 +114,11 @@ def test_registry_warns_on_bad_rows(tmp_path):
 # -- check cycle -----------------------------------------------------------
 
 class FakeRadio:
-    def __init__(self, answers):
+    def __init__(self, answers, delay=0.0):
         self.answers = answers  # key -> {route: OwnerReply | None | Exception}
         self.asked = []
+        self.waits = []
+        self.delay = delay
 
     async def firmware_advert_route(self, key):
         return None
@@ -124,8 +126,10 @@ class FakeRadio:
     def contact_route(self, key):
         return None
 
-    async def ask_owner(self, key, route):
+    async def ask_owner(self, key, route, max_wait, label=""):
         self.asked.append((key, route))
+        self.waits.append(max_wait)
+        await asyncio.sleep(self.delay)
         a = self.answers.get(key, {}).get(route)
         if isinstance(a, Exception):
             raise a
@@ -137,6 +141,9 @@ def cfg(**kw):
     c.request_spacing_seconds = 0
     c.max_attempts_per_node = 3
     c.recheck_verified = False
+    c.min_reply_timeout_seconds = 0
+    c.max_reply_timeout_seconds = 60
+    c.node_timeout_seconds = 120
     for k, v in kw.items():
         setattr(c, k, v)
     return c
@@ -200,7 +207,7 @@ class FakeCommands:
 
     async def req_owner_async(self, c):
         self.log.append(("req", c["out_path"]))
-        return SimpleNamespace(type=EventType.MSG_SENT, payload={"type": self.sent_type, "expected_ack": b"\x01\x02\x03\x04", "suggested_timeout": 800})
+        return SimpleNamespace(type=EventType.MSG_SENT, payload={"type": self.sent_type, "expected_ack": b"\x01\x02\x03\x04", "suggested_timeout": self.mc.suggested})
 
     async def remove_contact(self, key):
         self.log.append(("remove", key))
@@ -210,12 +217,14 @@ class FakeCommands:
 
 
 class FakeMC:
-    def __init__(self, contacts, reply, sent_type=0):
+    def __init__(self, contacts, reply, sent_type=0, suggested=800):
         self.contacts = contacts
+        self.suggested = suggested
         self.commands = FakeCommands(self, reply, sent_type)
 
     async def wait_for_event(self, ev_type, attribute_filters=None, timeout=None):
         assert attribute_filters == {"tag": "01020304"}
+        self.timeout = timeout
         if self.commands.reply is None:
             return None
         return SimpleNamespace(payload={"data": self.commands.reply.hex()})
@@ -229,7 +238,7 @@ def radio_with(mc, remove=True):
 
 def test_ask_owner_adds_and_removes_temporary_contact():
     mc = FakeMC({}, b"\0\0\0\0Rep\nowner")
-    reply = asyncio.run(radio_with(mc).ask_owner(KEY_A, ("0201", 0)))
+    reply = asyncio.run(radio_with(mc).ask_owner(KEY_A, ("0201", 0), 5))
     assert reply == OwnerReply("Rep", "owner")
     assert mc.commands.log == [("add", KEY_A, -1), ("path", "0201", 0), ("req", "0201"), ("remove", KEY_A)]
     assert mc.contacts == {}
@@ -238,7 +247,7 @@ def test_ask_owner_adds_and_removes_temporary_contact():
 def test_ask_owner_restores_existing_contact_path():
     contact = {"public_key": KEY_A, "out_path": "09", "out_path_len": 1, "out_path_hash_mode": 0}
     mc = FakeMC({KEY_A: contact}, None)
-    assert asyncio.run(radio_with(mc).ask_owner(KEY_A, ("", 0))) is None
+    assert asyncio.run(radio_with(mc).ask_owner(KEY_A, ("", 0), 5)) is None
     assert mc.commands.log == [("path", "", 0), ("req", ""), ("path", "09", 0)]
 
 
@@ -246,9 +255,29 @@ def test_ask_owner_resets_flood_contact_and_refuses_flood_send():
     contact = {"public_key": KEY_A, "out_path": "", "out_path_len": -1, "out_path_hash_mode": -1}
     mc = FakeMC({KEY_A: contact}, None, sent_type=1)
     with pytest.raises(RadioError):
-        asyncio.run(radio_with(mc).ask_owner(KEY_A, ("", 0)))
+        asyncio.run(radio_with(mc).ask_owner(KEY_A, ("", 0), 5))
     assert mc.commands.log[-1] == ("reset", KEY_A)
     assert contact["out_path_len"] == -1
+
+
+def test_reply_wait_is_capped():
+    mc = FakeMC({}, None, suggested=800 * 600)  # firmware estimate: 10 minutes
+    assert asyncio.run(radio_with(mc).ask_owner(KEY_A, ("0201", 0), 5)) is None
+    assert mc.timeout == 5
+
+
+def test_node_gives_up_when_its_time_is_up(tmp_path):
+    p = tmp_path / "admins.csv"
+    p.write_text(f"public_key,admin_code,verified\n{KEY_A},CODE-AAAA,false\n{KEY_B},CODE-BBBB,false\n")
+    cache = PathCache(tmp_path / "paths.json")
+    cache.observe(advert(KEY_A, [b"\x01"]))  # two routes for A: heard + zero hop
+    radio = FakeRadio({}, delay=0.45)
+    c = cfg(node_timeout_seconds=0.5, min_reply_timeout_seconds=0.1)
+    counts = asyncio.run(run_cycle(c, radio, Registry(p), cache))
+    # After 0.45 s only 0.05 s is left of A's 0.5 s – not enough for another try
+    assert counts == {"no_answer": 2}
+    assert [k for k, _ in radio.asked].count(KEY_A) == 1
+    assert all(w <= 0.5 for w in radio.waits)
 
 
 # -- schedule ---------------------------------------------------------------

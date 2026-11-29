@@ -38,6 +38,7 @@ class HeardPath:
     hops: list[str]   # hop hashes, from the node towards us (as received)
     hash_size: int    # bytes per hop hash (1-3)
     heard_at: float   # unix time
+    name: str = ""    # name from the advert
 
     def route_to_node(self) -> tuple[str, int]:
         """Our out path to the node: hops reversed, as (hex, path_hash_mode)."""
@@ -139,7 +140,7 @@ class PathCache:
         # Within one burst, keep the shortest route.
         if old and now - old.heard_at < DUPLICATE_WINDOW and len(old.hops) <= len(hops):
             return advert, False
-        self.paths[key] = HeardPath(hops, hash_size, now)
+        self.paths[key] = HeardPath(hops, hash_size, now, advert.name)
         self._dirty = True
         return advert, True
 

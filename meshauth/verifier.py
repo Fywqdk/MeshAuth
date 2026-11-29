@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable
@@ -20,6 +21,11 @@ ZERO_HOP: Route = ("", 0)
 VERIFIED = "verified"
 CODE_MISSING = "code_missing"
 NO_ANSWER = "no_answer"
+RESULT_TEXT = {
+    VERIFIED: "✔ verified – the code is in the owner info",
+    CODE_MISSING: "✘ answered, but the code is not in the owner info",
+    NO_ANSWER: "✘ no answer",
+}
 
 
 def _normalise(text: str) -> str:
@@ -67,27 +73,52 @@ async def candidate_routes(radio: Radio, cache: PathCache, key: str, cfg: Config
     return unique[: cfg.max_attempts_per_node]
 
 
-async def check_entry(radio: Radio, cache: PathCache, entry: Entry, cfg: Config) -> CheckResult:
+def _hops(route: Route) -> int:
+    return len(route[0]) // (2 * (route[1] + 1))
+
+
+def node_label(entry: Entry, cache: PathCache) -> str:
+    heard = cache.paths.get(entry.public_key)
+    name = entry.name or (heard.name if heard else "")
+    return f"{name} ({entry.short_key})" if name else entry.short_key
+
+
+async def check_entry(radio: Radio, cache: PathCache, entry: Entry, cfg: Config, label: str = "") -> CheckResult:
+    """Ask one node, trying each known route until it answers or its time is up."""
+    label = label or entry.short_key
+    deadline = time.monotonic() + cfg.node_timeout_seconds
     routes = await candidate_routes(radio, cache, entry.public_key, cfg)
-    errors = []
-    for n, (label, route) in enumerate(routes):
+    log.info("%s: %d route(s) to try: %s", label, len(routes),
+             "; ".join(f"{name} ({_hops(r)} hops)" for name, r in routes))
+    errors, tried = [], 0
+    for n, (route_name, route) in enumerate(routes):
         if n:
+            if deadline - time.monotonic() < cfg.request_spacing_seconds + cfg.min_reply_timeout_seconds:
+                log.info("%s: out of time (NODE_TIMEOUT_SECONDS=%d) – moving on", label, cfg.node_timeout_seconds)
+                break
+            log.info("%s: pausing %d s before the next route", label, cfg.request_spacing_seconds)
             await asyncio.sleep(cfg.request_spacing_seconds)
-        hops = len(route[0]) // (2 * (route[1] + 1))
-        log.info("%s: asking via %s (%d hops)", entry.short_key, label, hops)
+        remaining = deadline - time.monotonic()
+        log.info("%s: attempt %d/%d via %s, %d hops [%s]", label, n + 1, len(routes), route_name,
+                 _hops(route), route[0] or "direct")
+        tried += 1
         try:
-            reply = await radio.ask_owner(entry.public_key, route)
+            reply = await radio.ask_owner(
+                entry.public_key, route,
+                max_wait=max(cfg.min_reply_timeout_seconds, min(cfg.max_reply_timeout_seconds, remaining)),
+                label=label,
+            )
         except RadioError as e:
             errors.append(str(e))
-            log.warning("%s: %s", entry.short_key, e)
+            log.warning("%s: %s", label, e)
             continue
         if reply is None:
             continue
-        log.info("%s: %r answered, owner info %r", entry.short_key, reply.name, reply.owner_info)
+        log.info("%s: %r answered, owner info %r", label, reply.name, reply.owner_info)
         if code_matches(entry.admin_code, reply.owner_info):
             return CheckResult(VERIFIED, reply)
         return CheckResult(CODE_MISSING, reply)
-    if len(errors) == len(routes):  # never got a request out
+    if tried and len(errors) == tried:  # never got a request out
         return CheckResult(f"error: {errors[-1]}")
     return CheckResult(NO_ANSWER)
 
@@ -114,11 +145,17 @@ async def run_cycle(
             log.info("Check window closed – %d rows left for next time", len(todo) - i)
             break
         if i:
+            log.info("Pausing %d s before the next node", cfg.request_spacing_seconds)
             await asyncio.sleep(cfg.request_spacing_seconds)
+        label = node_label(entry, cache)
+        log.info("── [%d/%d] %s", i + 1, len(todo), label)
         if len(_normalise(entry.admin_code)) < 6:
-            log.warning("%s: admin_code %r is very short – it could match by accident", entry.short_key, entry.admin_code)
-        result = await check_entry(radio, cache, entry, cfg)
+            log.warning("%s: admin_code %r is very short – it could match by accident", label, entry.admin_code)
+        started = time.monotonic()
+        result = await check_entry(radio, cache, entry, cfg, label)
         counts[result.status] = counts.get(result.status, 0) + 1
+        log.info("── [%d/%d] %s: %s (%.0f s)", i + 1, len(todo), label, RESULT_TEXT.get(result.status, result.status),
+                 time.monotonic() - started)
 
         update: dict[str, str | bool] = {"last_checked": now_iso(), "last_result": result.status}
         if result.reply:
@@ -129,7 +166,6 @@ async def run_cycle(
             update["verified"] = True
             if not entry.verified:
                 update["verified_at"] = update["last_checked"]
-                log.info("%s: ✔ admin verified (%s)", entry.short_key, result.reply.name)
         registry.update(entry.public_key, **update)
 
     log.info("Check finished: %s", ", ".join(f"{k}={v}" for k, v in counts.items()) or "nothing to do")

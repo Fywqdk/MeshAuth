@@ -19,7 +19,7 @@ from .paths import PathCache
 from .radio import Radio
 from .registry import PUBKEY_RE, Entry, Registry, RegistryError
 from .service import run_service
-from .verifier import candidate_routes, check_entry, run_cycle
+from .verifier import check_entry, run_cycle
 
 
 async def _with_radio(cfg: Config, cache: PathCache, fn, on_raw_packet=None):
@@ -42,8 +42,6 @@ async def cmd_ask(cfg: Config, key: str) -> None:
     cache = PathCache(cfg.path_cache)
 
     async def go(radio: Radio) -> None:
-        routes = await candidate_routes(radio, cache, key, cfg)
-        print("Routes to try:", ", ".join(label for label, _ in routes))
         result = await check_entry(radio, cache, Entry(key, "-", False, 0), cfg)
         if result.reply:
             print(f"name:       {result.reply.name}\nowner info: {result.reply.owner_info}")

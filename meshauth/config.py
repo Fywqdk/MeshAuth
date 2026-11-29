@@ -52,6 +52,10 @@ class Config:
     request_spacing_seconds: int = field(default_factory=lambda: _int("REQUEST_SPACING_SECONDS", 30))
     # Minimum seconds to wait for each answer (the firmware's estimate is used if it is longer)
     min_reply_timeout_seconds: int = field(default_factory=lambda: _int("MIN_REPLY_TIMEOUT_SECONDS", 10))
+    # …but never longer than this per request (the estimate grows with hop count)
+    max_reply_timeout_seconds: int = field(default_factory=lambda: _int("MAX_REPLY_TIMEOUT_SECONDS", 60))
+    # Give up on a node and move on after this many seconds in total (all attempts and pauses)
+    node_timeout_seconds: int = field(default_factory=lambda: _int("NODE_TIMEOUT_SECONDS", 120))
     # At most this many requests per node per night (one per known route)
     max_attempts_per_node: int = field(default_factory=lambda: _int("MAX_ATTEMPTS_PER_NODE", 3))
     # Routes learned from adverts older than this are not used
@@ -68,5 +72,7 @@ class Config:
             raise SystemExit("MESH_CONNECTION must be tcp or serial")
         if self.connection == "tcp" and not self.mesh_host:
             raise SystemExit("MESH_HOST (the node's IP) must be set in .env when MESH_CONNECTION=tcp")
+        if self.max_reply_timeout_seconds < self.min_reply_timeout_seconds:
+            raise SystemExit("MAX_REPLY_TIMEOUT_SECONDS must be at least MIN_REPLY_TIMEOUT_SECONDS")
         if self.max_attempts_per_node < 1:
             raise SystemExit("MAX_ATTEMPTS_PER_NODE must be at least 1")

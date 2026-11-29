@@ -46,6 +46,7 @@ class Entry:
     admin_code: str
     verified: bool
     row: int  # 1-based data row, for error messages
+    name: str = ""  # node_name from the last answer, if any
 
     @property
     def short_key(self) -> str:
@@ -125,7 +126,7 @@ class Registry:
                 warnings.append(f"row {i}: {key[:8]} appears more than once – using the first row")
                 continue
             seen.add(key)
-            entries.append(Entry(key, code, parse_bool(r.get("verified")), i))
+            entries.append(Entry(key, code, parse_bool(r.get("verified")), i, r.get("node_name", "")))
         return entries, warnings
 
     def update(self, public_key: str, **values: str | bool) -> None:

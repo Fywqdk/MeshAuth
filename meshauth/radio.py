@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
 from typing import Callable
 
@@ -27,6 +28,7 @@ from .config import Config
 log = logging.getLogger(__name__)
 
 ADV_TYPE_REPEATER = 2
+PROGRESS_SECONDS = 15
 Route = tuple[str, int]  # (path hex in our out-direction, path_hash_mode); ("", 0) = zero hop
 
 
@@ -121,8 +123,13 @@ class Radio:
 
     # -- the owner request -------------------------------------------------
 
-    async def ask_owner(self, key: str, route: Route) -> OwnerReply | None:
-        """Send one owner request along *route*. None = no answer in time."""
+    async def ask_owner(self, key: str, route: Route, max_wait: float, label: str = "") -> OwnerReply | None:
+        """Send one owner request along *route*. None = no answer within the wait.
+
+        The wait is the firmware's estimate, kept between MIN_REPLY_TIMEOUT_SECONDS
+        and *max_wait*. While waiting, progress is logged every PROGRESS_SECONDS.
+        """
+        label = label or key[:8]
         mc = self.mc
         contact = mc.contacts.get(key)
         added = contact is None
@@ -158,14 +165,31 @@ class Radio:
                 raise RadioError(f"the node refused to send the request: {sent.payload if sent else 'no reply'}")
             if sent.payload.get("type") == 1:  # MSG_SEND_SENT_FLOOD – would be dropped by the repeater
                 raise RadioError("the request went out as flood, not direct")
-            timeout = max(self.cfg.min_reply_timeout_seconds, sent.payload.get("suggested_timeout", 0) / 800)
-            ev = await mc.wait_for_event(
+            estimate = sent.payload.get("suggested_timeout", 0) / 800
+            timeout = min(max(self.cfg.min_reply_timeout_seconds, estimate), max_wait)
+            log.info("%s: request sent, waiting up to %.0f s for an answer", label, timeout)
+            started = time.monotonic()
+            waiter = asyncio.ensure_future(mc.wait_for_event(
                 EventType.BINARY_RESPONSE,
                 attribute_filters={"tag": sent.payload["expected_ack"].hex()},
                 timeout=timeout,
-            )
+            ))
+            try:
+                while True:
+                    done, _ = await asyncio.wait({waiter}, timeout=PROGRESS_SECONDS)
+                    if done:
+                        break
+                    if self.lost.is_set():
+                        raise RadioError("lost the connection to the companion")
+                    log.info("%s: … still waiting (%.0f / %.0f s)", label, time.monotonic() - started, timeout)
+            finally:
+                waiter.cancel()
+            ev = waiter.result()
+            elapsed = time.monotonic() - started
             if ev is None:
+                log.info("%s: no answer after %.0f s", label, elapsed)
                 return None
+            log.info("%s: answer after %.1f s", label, elapsed)
             return parse_owner_reply(bytes.fromhex(ev.payload["data"]))
         finally:
             await self._restore(key, contact, added, original)
