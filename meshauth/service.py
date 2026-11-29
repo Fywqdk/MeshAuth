@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import signal
 import time as _time
 from datetime import date, datetime, time, timedelta
 
@@ -198,6 +199,8 @@ class Service:
                 radio.lost.set()
                 if self.cycle_running:
                     self.cycle.cancel()  # resumes after reconnect (nightly) – rows done are saved
+                    # let ask_owner put the contact back before the link closes
+                    await asyncio.wait({self.cycle}, timeout=10)
                 self.cache.save()
                 await radio.close()
             log.info("Retrying in %ss", backoff)
@@ -207,4 +210,14 @@ class Service:
 
 async def run_service(cfg: Config) -> None:
     Registry(cfg.admins_csv).load()  # fail fast on a broken file
-    await Service(cfg).run()
+    # `docker stop` / systemd send SIGTERM. As PID 1 in a container, Python
+    # ignores it by default and gets killed 10 s later (exit 137) without
+    # saving routes or restoring contacts. Turn it into a normal shutdown.
+    main = asyncio.current_task()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, main.cancel)
+    try:
+        await Service(cfg).run()
+    except asyncio.CancelledError:
+        log.info("Stopped")
