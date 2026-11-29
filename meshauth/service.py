@@ -93,6 +93,7 @@ class Service:
             "rows_with_route": sum(1 for k in self.known if self.cache.get(k, self.cfg.path_max_age_days)),
             "pending": sum(1 for e in self.known.values() if not e.verified),
             "verified": sum(1 for e in self.known.values() if e.verified),
+            "path_max_age_days": self.cfg.path_max_age_days,
             "window": f"{start:%H:%M}-{end:%H:%M}",
             "in_window": in_window(datetime.now().time(), start, end),
             "window_done": self.done_for == window_started_on(datetime.now(), start, end),

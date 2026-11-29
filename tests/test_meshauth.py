@@ -495,6 +495,21 @@ def test_web_overview_has_no_codes(tmp_path):
     assert "<title>MeshAuth</title>" in page
 
 
+def test_web_heard_lists_all_recent_repeaters(tmp_path):
+    svc, c = make_service(tmp_path, {})
+    svc.cache.observe(advert(KEY_A, [b"\x01\x01", b"\x02\x02"]))  # in the CSV, 2-byte hashes
+    svc.cache.observe(advert(KEY_C, []))                            # not in the CSV, direct neighbour
+    svc.cache.paths[KEY_B] = svc.cache.paths[KEY_C].__class__([], 1, time.time() - 30 * 86400, "Old")
+
+    async def go(client):
+        return await (await client.get("/api/heard")).json()
+
+    rows = with_client(svc, go)["repeaters"]
+    assert [r["public_key"] for r in rows] == [KEY_C, KEY_A]  # nearest first, the stale one left out
+    assert rows[0]["status"] is None and rows[0]["hops"] == 0
+    assert rows[1]["status"] == "pending" and rows[1]["hops"] == 2 and rows[1]["hash_size"] == 2
+
+
 def test_web_log_stream_sends_backlog_and_new_lines(tmp_path):
     svc, c = make_service(tmp_path, {})
 

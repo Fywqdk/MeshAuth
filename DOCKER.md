@@ -89,6 +89,7 @@ Open `http://<machine IP>:8080/` in a browser. There you can:
 
 - get codes for repeaters (you enter your name and optionally your companion ID; a node's code never changes, so asking again gives the same one),
 - see all nodes with status and known route,
+- see every repeater heard recently and get a code for it with one click,
 - follow the service's log live.
 
 Change the port with `WEB_PORT` in `.env`. There is **no login**, so the page should only be reachable from your own network. To put it on the internet, place it behind a reverse proxy with authentication (e.g. Pangolin with authentication turned on). The proxy target is plain `http://<machine IP>:8080`, not https.

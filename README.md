@@ -23,6 +23,7 @@ The service serves a small page on `http://<host>:8080/` (`WEB_PORT`):
 
 - **Get a code:** paste the repeater's public key, your name and optionally your companion ID (used as a user id) to get a 5-character code (letters and digits, without look-alikes like 0/O and 1/I/L), plus the exact `set owner.info …` command. One code per node, and it never changes: asking again shows the same code. The first person to ask is stored as the owner.
 - **Nodes:** every row in the CSV with status, owner, last check and whether a route is known. Codes are never shown in the list.
+- **Heard repeaters:** every repeater heard within `PATH_MAX_AGE_DAYS`, nearest first, with route, path-hash size and status. **Get code** fills its public key into the form, so owners don't have to dig the 64-character key out of the app.
 - **Live log:** the service's log, including adverts as they are heard.
 
 There is no login. Keep it on the LAN, or put it behind a reverse proxy with authentication (e.g. Pangolin, Authelia, Caddy with basic auth) before it faces the internet. The proxy target is plain `http://<host>:8080`.
@@ -129,7 +130,7 @@ pip install pytest && python -m pytest
 
 ## Limits
 
-- Multi-hop routes rest on the firmware's path encoding (checked against MeshCore source as of Nov 2026, incl. 2- and 3-byte path hashes). Verified on air on a 2-hop route; longer routes and 2-/3-byte hashes are not tested on air yet.
+- Multi-hop routes rest on the firmware's path encoding (checked against MeshCore source as of Nov 2026). Verified on air with 2-byte path hashes over routes of up to 2 hops; 2-byte is the recommended setting in Denmark and what most of the Danish mesh runs. 1- and 3-byte hashes and routes of 3+ hops are not tested on air yet.
 - Repeaters rate-limit anonymous requests. That is one more reason the service asks each node at most a few times a night.
 - If a repeater's route changes between its last advert and the night, the request fails and is tried again the next night.
 

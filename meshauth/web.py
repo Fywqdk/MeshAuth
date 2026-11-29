@@ -3,6 +3,7 @@
     GET  /               the page (web/index.html)
     GET  /api/overview   service status + all nodes in the CSV (no codes)
     POST /api/claim      {"public_key", "name", "companion_id"?} → the node's 5-character code
+    GET  /api/heard      every repeater heard recently (from the route cache)
     GET  /api/log        live log as Server-Sent Events (last lines first)
 
 There is no login. It is meant for the LAN; put it behind a reverse proxy
@@ -81,6 +82,26 @@ def node_rows(service: "Service") -> list[dict]:
     return out
 
 
+def heard_rows(service: "Service") -> list[dict]:
+    """Every repeater whose advert gave a route within PATH_MAX_AGE_DAYS."""
+    cfg, now = service.cfg, time.time()
+    out = []
+    for key, p in service.cache.paths.items():
+        if now - p.heard_at > cfg.path_max_age_days * 86400:
+            continue
+        entry = service.known.get(key)
+        out.append({
+            "public_key": key,
+            "name": p.name,
+            "hops": len(p.hops),
+            "hash_size": p.hash_size,
+            "heard_minutes_ago": round((now - p.heard_at) / 60),
+            "status": ("verified" if entry.verified else "pending") if entry else None,
+        })
+    out.sort(key=lambda n: (n["hops"], (n["name"] or n["public_key"]).casefold()))
+    return out
+
+
 def make_app(service: "Service") -> web.Application:
     feed = LogFeed()
     logger = logging.getLogger("meshauth")
@@ -96,6 +117,9 @@ def make_app(service: "Service") -> web.Application:
         except RegistryError as e:
             return web.json_response({"status": service.status(), "nodes": [], "error": str(e)})
         return web.json_response({"status": service.status(), "nodes": nodes})
+
+    async def heard(_req: web.Request) -> web.Response:
+        return web.json_response({"repeaters": heard_rows(service)})
 
     async def claim(req: web.Request) -> web.Response:
         try:
@@ -164,6 +188,7 @@ def make_app(service: "Service") -> web.Application:
     app = web.Application()
     app.router.add_get("/", page)
     app.router.add_get("/api/overview", overview)
+    app.router.add_get("/api/heard", heard)
     app.router.add_post("/api/claim", claim)
     app.router.add_get("/api/log", log_stream)
     app.on_cleanup.append(on_cleanup)

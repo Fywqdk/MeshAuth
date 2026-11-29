@@ -71,6 +71,7 @@
        font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--line); }
   td { padding: 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
   td .sub { display: block; color: var(--muted); font-size: 12px; }
+  button.small { margin: 0; padding: 5px 10px; font-size: 13px; }
   .key { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
   @media (max-width: 720px) {
     thead { display: none; }
@@ -147,6 +148,19 @@
   </section>
 
   <section class="card">
+    <div class="toolbar">
+      <h2 style="margin:0">Heard repeaters</h2>
+      <input id="heardSearch" type="search" placeholder="Search name or key">
+    </div>
+    <p class="muted" style="margin:0 0 10px">Every repeater MeshAuth has heard an advert from in the last
+      <span id="maxAge">14</span> days, nearest first. <b>Get code</b> fills in the form above.</p>
+    <table>
+      <thead><tr><th>Repeater</th><th>Route</th><th>Heard</th><th>Status</th><th></th></tr></thead>
+      <tbody id="heard"><tr><td colspan="5" class="empty">Loading …</td></tr></tbody>
+    </table>
+  </section>
+
+  <section class="card">
     <details id="logBox">
       <summary>Live log</summary>
       <div id="log"></div>
@@ -159,7 +173,7 @@
 
 <script>
 const $ = (id) => document.getElementById(id);
-let nodes = [], filter = "all";
+let nodes = [], heard = [], filter = "all";
 
 const RESULT = {
   verified: ["Verified", "ok"],
@@ -236,6 +250,34 @@ function renderNodes() {
   }));
 }
 
+function renderHeard() {
+  const q = $("heardSearch").value.trim().toLowerCase();
+  const rows = heard.filter((r) => !q || [r.name, r.public_key].some((x) => (x || "").toLowerCase().includes(q)));
+  if (!rows.length) {
+    $("heard").replaceChildren(el("tr", {}, el("td", { colspan: "5", class: "empty", text: heard.length ? "No matching repeaters" : "No repeaters heard yet" })));
+    return;
+  }
+  $("heard").replaceChildren(...rows.map((r) => {
+    const status = r.status === "verified" ? el("span", { class: "pill ok", text: "Verified" })
+      : r.status === "pending" ? el("span", { class: "pill idle", text: "Pending" })
+      : el("span", { class: "muted", text: "No code yet" });
+    const btn = el("button", { type: "button", class: "small", text: r.status ? "Show code" : "Get code" });
+    btn.addEventListener("click", () => {
+      $("pk").value = r.public_key;
+      $("claim").scrollIntoView({ behavior: "smooth", block: "center" });
+      $("nm").focus({ preventScroll: true });
+    });
+    return el("tr", {},
+      el("td", { "data-label": "Repeater" }, r.name || el("span", { class: "muted", text: "(name unknown)" }),
+        el("span", { class: "sub key", title: r.public_key, text: r.public_key.slice(0, 16) + "…" })),
+      el("td", { "data-label": "Route" }, r.hops === 0 ? "Direct neighbour" : `${r.hops} hop`,
+        r.hops ? el("span", { class: "sub", text: `${r.hash_size}-byte path hashes` }) : null),
+      el("td", { "data-label": "Heard", text: ago(r.heard_minutes_ago) }),
+      el("td", { "data-label": "Status" }, status),
+      el("td", { "data-label": "" }, btn));
+  }));
+}
+
 async function refresh() {
   try {
     const r = await fetch("api/overview");
@@ -243,6 +285,10 @@ async function refresh() {
     renderStatus(data.status);
     nodes = data.nodes;
     renderNodes();
+    if (data.status.path_max_age_days) $("maxAge").textContent = data.status.path_max_age_days;
+    const h = await (await fetch("api/heard")).json();
+    heard = h.repeaters;
+    renderHeard();
   } catch {
     $("conn").className = "pill bad";
     $("conn").textContent = "MeshAuth is not responding";
@@ -287,6 +333,7 @@ document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("cli
   renderNodes();
 }));
 $("search").addEventListener("input", renderNodes);
+$("heardSearch").addEventListener("input", renderHeard);
 
 // Live log, connected while the section is open
 let source = null;
