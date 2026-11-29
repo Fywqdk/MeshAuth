@@ -94,6 +94,15 @@ docker compose logs -f
 
 The CSV and the route cache live in `./data`. See [DOCKER.md](DOCKER.md) for a step-by-step guide (in Danish).
 
+### In a Debian LXC (Proxmox)
+
+`deploy/install-lxc.sh` does everything below in one go on Debian 12/13: packages, user, venv, settings in `/etc/meshauth/meshauth.env`, data in `/var/lib/meshauth`, a `meshauth` CLI wrapper and the systemd unit. Run it again to update.
+
+```bash
+pct push <id> deploy/install-lxc.sh /root/install-lxc.sh   # on the Proxmox host
+pct exec <id> -- bash /root/install-lxc.sh
+```
+
 ### As a systemd service
 
 ```bash

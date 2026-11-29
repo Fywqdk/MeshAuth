@@ -135,6 +135,13 @@ docker compose up -d --build
 | Siden kan ikke åbnes | Tjek `docker compose ps` (porten skal stå som `0.0.0.0:8080->8080`) og din firewall. |
 | Mange `no_answer` | Ingen rute kendt endnu (se `paths`), repeateren er på gammel firmware, eller ruten har ændret sig. Lad tjenesten lytte et døgn. |
 
-## Senere: Proxmox LXC
+## Proxmox LXC uden Docker
 
-Den samme opsætning kan køre i en LXC med Docker installeret: kopiér mappen derover, inklusive `.env` og `data/`. Alternativt kan den køre direkte under systemd uden Docker, se `deploy/meshauth.service` og README.
+`deploy/install-lxc.sh` installerer MeshAuth direkte i en Debian 12/13-LXC som en systemd-tjeneste. Fra Proxmox-værten:
+
+```bash
+pct push <id> deploy/install-lxc.sh /root/install-lxc.sh
+pct exec <id> -- bash /root/install-lxc.sh
+```
+
+Scriptet spørger efter companion-nodens IP og et GitHub-token med læseadgang til repoet. Tokenet gemmes ikke. Kør scriptet igen for at opdatere. Se kommentaren øverst i scriptet for detaljer.
