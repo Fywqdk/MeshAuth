@@ -95,7 +95,7 @@ docker compose up -d --build
 docker compose logs -f
 ```
 
-The CSV and the route cache live in `./data`. See [DOCKER.md](DOCKER.md) for a step-by-step guide (in Danish).
+The CSV and the route cache live in `./data`. See [DOCKER.md](DOCKER.md) for a step-by-step guide.
 
 ### In a Debian LXC (Proxmox)
 

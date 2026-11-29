@@ -1,147 +1,145 @@
-# MeshAuth i Docker – trin for trin
+# MeshAuth with Docker – step by step
 
-Guiden kører MeshAuth som en Docker Compose-tjeneste på en Linux-maskine, der kan nå companion-noden over netværket (eller USB).
+This guide runs MeshAuth as a Docker Compose service on a Linux machine that can reach the companion node over the network (or USB).
 
 ```
-[companion-node] ──TCP :5000──► [meshauth-container] ──► ./data/admins.csv
+[companion node] ──TCP :5000──► [meshauth container] ──► ./data/admins.csv
                                                         └► ./data/path_cache.json
 ```
 
-## 0. Forudsætninger
+## 0. Requirements
 
-- Docker og Docker Compose v2 (`docker compose version` skal svare).
-- En **companion-node, som ingen andre bruger samtidig**. En companion tager typisk kun én TCP-klient ad gangen, så MeshDisc, telefon-appen eller en anden MeshAuth-proces må ikke være forbundet til den samme node.
-- Maskinens tidszone er ligegyldig. Containeren bruger `TZ` (standard `Europe/Copenhagen`), og det er den tid, `CHECK_WINDOW` følger.
+- Docker and Docker Compose v2 (`docker compose version` must answer).
+- A **companion node that nothing else is using**. A companion usually takes one TCP client at a time, so MeshDisc, the phone app or another MeshAuth process must not be connected to the same node.
+- The machine's time zone doesn't matter. The container uses `TZ` (default `Europe/Copenhagen`), and that is the time `CHECK_WINDOW` follows.
 
-Tjek, at noden kan nås fra maskinen:
+Check that the node can be reached from the machine:
 
 ```bash
 nc -vz 192.168.1.60 5000
 ```
 
-## 1. Hent projektet
+## 1. Get the project
 
 ```bash
 git clone https://github.com/Fywqdk/MeshAuth.git
 cd MeshAuth
 ```
 
-Har du allerede mappen, så gå bare ind i den.
+If you already have the folder, just go into it.
 
-## 2. Konfigurér `.env`
+## 2. Configure `.env`
 
 ```bash
 cp -n .env.example .env
 nano .env
 ```
 
-Det vigtigste:
+The important ones:
 
-| Nøgle | Sæt til |
+| Key | Set to |
 |---|---|
-| `MESH_CONNECTION` | `tcp` (eller `serial`, se trin 7) |
-| `MESH_HOST` / `MESH_PORT` | nodens IP og port, typisk `5000` |
-| `CHECK_WINDOW` | hvornår der må spørges, fx `02:00-05:00` |
-| `NODE_TIMEOUT_SECONDS` | hvor længe der højst bruges på én node (standard 120) |
+| `MESH_CONNECTION` | `tcp` (or `serial`, see step 7) |
+| `MESH_HOST` / `MESH_PORT` | the node's IP and port, usually `5000` |
+| `CHECK_WINDOW` | when requests may be sent, e.g. `02:00-05:00` |
+| `NODE_TIMEOUT_SECONDS` | the most time spent on one node (default 120) |
 
-`ADMINS_CSV` og `PATH_CACHE` behøver du ikke røre. I containeren peger de altid på `/data`, som er mappen `./data` her.
+You don't need to touch `ADMINS_CSV` and `PATH_CACHE`. In the container they always point to `/data`, which is the `./data` folder here.
 
-## 3. Læg admin-listen i `data/`
+## 3. Put the admin list in `data/`
 
 ```bash
 mkdir -p data
 [ -f data/admins.csv ] || cp admins.example.csv data/admins.csv
 ```
 
-Filen skal mindst have kolonnerne `public_key,admin_code,verified`. Den, der skriver filen (fx websitet), skal have skriveadgang til `data/`.
+The file needs at least the columns `public_key,admin_code,verified`. Whatever writes the file (e.g. your website) needs write access to `data/`.
 
-## 4. Byg og start
+## 4. Build and start
 
 ```bash
 docker compose up -d --build
 ```
 
-Containeren kører som din egen bruger (UID/GID 1000 som standard), så filerne i `data/` forbliver dine. Bruger du en anden UID:
+The container runs as your own user (UID/GID 1000 by default), so the files in `data/` stay yours. If you use another UID:
 
 ```bash
 UID=$(id -u) GID=$(id -g) docker compose up -d --build
 ```
 
-## 5. Tjek at den kører
+## 5. Check that it runs
 
 ```bash
 docker compose ps
 docker compose logs -f
 ```
 
-Du skal se noget i stil med:
+You should see something like:
 
 ```
 INFO meshauth.service: Checks run between 02:00 and 05:00; outside that the service only listens for adverts
 INFO meshauth.service: Connected to companion 'MeshAuth'
 ```
 
-Uden for tidsvinduet sender tjenesten intet. Den lytter kun efter adverts og gemmer ruter i `data/path_cache.json`.
+Outside the check window the service sends nothing. It only listens for adverts and saves routes in `data/path_cache.json`.
 
-## 5b. Webinterfacet
+## 5b. The web interface
 
-Åbn `http://<maskinens IP>:8080/` i en browser. Her kan du:
+Open `http://<machine IP>:8080/` in a browser. There you can:
 
-- lave koder til repeatere (man skriver sit navn og evt. sit companion ID; en nodes kode ændres aldrig, så spørger man igen, får man den samme),
-- se alle noder med status og kendt rute,
-- følge tjenestens log live.
+- get codes for repeaters (you enter your name and optionally your companion ID; a node's code never changes, so asking again gives the same one),
+- see all nodes with status and known route,
+- follow the service's log live.
 
-Porten ændres med `WEB_PORT` i `.env`. Der er **ingen login**, så siden skal kun kunne nås fra dit eget netværk. Skal den ud på internettet, så sæt den bag en reverse proxy med login (fx Pangolin med godkendelse slået til). Proxyens target er almindelig `http://<maskinens IP>:8080`, ikke https.
+Change the port with `WEB_PORT` in `.env`. There is **no login**, so the page should only be reachable from your own network. To put it on the internet, place it behind a reverse proxy with authentication (e.g. Pangolin with authentication turned on). The proxy target is plain `http://<machine IP>:8080`, not https.
 
-## 6. Kør kommandoerne manuelt
+## 6. Run commands by hand
 
-Tjenesten skal **ikke** stoppes. Kommandoerne sendes til den kørende tjeneste via `data/meshauth.sock`, og den udfører dem på sin egen forbindelse, mens den lytter videre. Dens log vises i din terminal, mens kommandoen kører.
+The service does **not** need to be stopped. Commands are sent to the running service through `data/meshauth.sock`, and it runs them on its own connection while it keeps listening. Its log is shown in your terminal while the command runs.
 
 ```bash
-docker compose run --rm meshauth status             # hvad laver tjenesten lige nu
-docker compose run --rm meshauth listen 30          # vis adverts i 30 minutter (Ctrl+C stopper)
-docker compose run --rm meshauth ask <public_key>   # hent én repeaters owner info
-docker compose run --rm meshauth check-now          # tjek alle ventende rækker nu
-docker compose run --rm meshauth paths              # hvilke rækker har en kendt rute
+docker compose run --rm meshauth status             # what the service is doing right now
+docker compose run --rm meshauth listen 30          # show adverts for 30 minutes (Ctrl+C stops)
+docker compose run --rm meshauth ask <public_key>   # get one repeater's owner info
+docker compose run --rm meshauth check-now          # check all pending rows now
+docker compose run --rm meshauth paths              # which rows have a known route
 ```
 
-Der sendes kun én owner-forespørgsel ad gangen. Kører natten tjek, venter en `ask`, til den aktuelle node er færdig. Kører tjenesten ikke, forbinder kommandoerne selv til noden.
+Only one owner request is sent at a time. If the nightly check is running, an `ask` waits until the current node is done. If the service isn't running, the commands connect to the node themselves.
 
-Adverts kan også følges direkte i tjenestens log med `docker compose logs -f`.
+Adverts can also be followed directly in the service log with `docker compose logs -f`.
 
-## 7. USB i stedet for TCP (valgfrit)
+## 7. USB instead of TCP (optional)
 
-1. Find enheden: `ls /dev/serial/by-id/`. Brug gerne den lange `by-id`-sti, den ændrer sig ikke ved genstart.
-2. Sæt i `.env`: `MESH_CONNECTION=serial` og `MESH_SERIAL_PORT=/dev/ttyUSB0`.
-3. Fjern `#` foran `devices:` og `group_add:` i `docker-compose.yml`, og ret enhedsstien.
+1. Find the device: `ls /dev/serial/by-id/`. Prefer the long `by-id` path; it doesn't change on reboot.
+2. Set in `.env`: `MESH_CONNECTION=serial` and `MESH_SERIAL_PORT=/dev/ttyUSB0`.
+3. Remove the `#` in front of `devices:` and `group_add:` in `docker-compose.yml`, and fix the device path.
 4. `docker compose up -d`.
 
-## 8. Opdatering
+## 8. Updating
 
 ```bash
-git pull                       # hvis projektet ligger i git
+git pull
 docker compose up -d --build
 ```
 
-`data/` og `.env` røres ikke ved en opdatering.
+`data/` and `.env` are left alone by an update.
 
-## Fejlfinding
+## Troubleshooting
 
-| Symptom | Årsag / løsning |
+| Symptom | Cause / fix |
 |---|---|
-| `Companion error: … Connection refused` | Forkert IP/port, eller en anden klient er forbundet til noden. |
-| `Retrying in …s` igen og igen | Noden er ikke tilgængelig. Tjek med `nc -vz` fra trin 0. |
-| `Permission denied: '/data/…'` | `data/` ejes af en anden bruger. Kør `sudo chown -R $(id -u):$(id -g) data` eller sæt `UID`/`GID` (trin 4). |
-| Tjekket starter på et forkert tidspunkt | Forkert `TZ`. Sæt `TZ=…` i miljøet eller i `docker-compose.yml`. |
-| Siden kan ikke åbnes | Tjek `docker compose ps` (porten skal stå som `0.0.0.0:8080->8080`) og din firewall. |
-| Siden virker på LAN, men ikke via proxy | Tjek fra proxyens maskine (fx Newt): `curl http://<IP>:8080/api/overview`. Target skal være `http`, og IP'en skal være den fulde LAN-IP, ikke `localhost`. |
-| Mange `no_answer` | Ingen rute kendt endnu (se `paths`), repeateren er på gammel firmware, eller ruten har ændret sig. Lad tjenesten lytte et døgn. |
+| `Companion error: … Connection refused` | Wrong IP/port, or another client is connected to the node. |
+| `Retrying in …s` again and again | The node can't be reached. Check with `nc -vz` from step 0. |
+| `Permission denied: '/data/…'` | `data/` is owned by another user. Run `sudo chown -R $(id -u):$(id -g) data` or set `UID`/`GID` (step 4). |
+| The check starts at the wrong time | Wrong `TZ`. Set `TZ=…` in the environment or in `docker-compose.yml`. |
+| The page won't open | Check `docker compose ps` (the port should show as `0.0.0.0:8080->8080`) and your firewall. |
+| The page works on the LAN but not through a proxy | Test from the proxy's machine (e.g. Newt): `curl http://<IP>:8080/api/overview`. The target must be `http`, and the IP must be the full LAN IP, not `localhost`. |
+| Many `no_answer` | No route known yet (see `paths`), the repeater runs old firmware, or the route has changed. Let the service listen for a day. |
 
-## Proxmox LXC uden Docker
+## Proxmox LXC without Docker
 
-`deploy/install-lxc.sh` installerer MeshAuth direkte i en Debian 12/13-LXC som en systemd-tjeneste. Fra Proxmox-værten:
-
-Inde i LXC'en, som root:
+`deploy/install-lxc.sh` installs MeshAuth directly in a Debian 12/13 LXC as a systemd service. Inside the LXC, as root:
 
 ```bash
 apt-get update && apt-get install -y curl
@@ -149,14 +147,14 @@ curl -fsSLo /root/install-lxc.sh https://raw.githubusercontent.com/Fywqdk/MeshAu
 bash /root/install-lxc.sh
 ```
 
-Scriptet spørger efter companion-nodens IP. Bagefter:
+The script asks for the companion node's IP. Afterwards:
 
-| Hvad | Hvor |
+| What | Where |
 |---|---|
-| Webinterface | `http://<LXC'ens IP>:8080/` |
-| Indstillinger | `/etc/meshauth/meshauth.env`, derefter `systemctl restart meshauth` |
-| Admin-listen | `/var/lib/meshauth/admins.csv` |
+| Web interface | `http://<LXC IP>:8080/` |
+| Settings | `/etc/meshauth/meshauth.env`, then `systemctl restart meshauth` |
+| Admin list | `/var/lib/meshauth/admins.csv` |
 | Log | `journalctl -u meshauth -f` |
-| Kommandoer | `meshauth status`, `meshauth check-now`, `meshauth listen 10` … |
+| Commands | `meshauth status`, `meshauth check-now`, `meshauth listen 10` … |
 
-Kør scriptet igen for at opdatere. Indstillinger og data bevares. Se kommentaren øverst i scriptet for detaljer.
+Run the script again to update. Settings and data are kept. See the comment at the top of the script for details.

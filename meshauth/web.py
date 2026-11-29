@@ -101,18 +101,18 @@ def make_app(service: "Service") -> web.Application:
         try:
             body = await req.json()
         except (json.JSONDecodeError, ValueError):
-            return web.json_response({"error": "Ugyldig forespørgsel"}, status=400)
+            return web.json_response({"error": "Invalid request"}, status=400)
         key = re.sub(r"\s+", "", str(body.get("public_key", ""))).lower()
         name = clean_text(str(body.get("name", "")))
         companion = re.sub(r"\s+", "", str(body.get("companion_id", ""))).lower()
         if not PUBKEY_RE.match(key):
             return web.json_response(
-                {"error": "Public key skal være nodens fulde nøgle: 64 tegn 0-9 og a-f."}, status=400)
+                {"error": "The public key must be the node's full key: 64 characters, 0-9 and a-f."}, status=400)
         if not name:
-            return web.json_response({"error": "Skriv dit navn."}, status=400)
+            return web.json_response({"error": "Enter your name."}, status=400)
         if companion and not COMPANION_ID_RE.match(companion):
             return web.json_response(
-                {"error": "Companion ID skal være din companions public key (mindst de første 8 tegn, 0-9 og a-f)."},
+                {"error": "The companion ID must be your companion's public key (at least the first 8 characters, 0-9 and a-f)."},
                 status=400)
         try:
             code, existing = service.registry.claim(key, name, companion, now_iso())

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="da">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -90,7 +90,7 @@
 <main>
   <header>
     <h1>MeshAuth</h1>
-    <span id="conn" class="pill idle">Henter status …</span>
+    <span id="conn" class="pill idle">Loading status …</span>
     <span id="check" class="muted"></span>
   </header>
 
@@ -98,51 +98,51 @@
 
   <div class="grid2">
     <section class="card">
-      <h2>Få en kode til din repeater</h2>
-      <p class="muted" style="margin:0">Koden beviser, at du har admin-adgang til noden. Kun repeatere kan verificeres.</p>
+      <h2>Get a code for your repeater</h2>
+      <p class="muted" style="margin:0">The code proves that you have admin access to the node. Only repeaters can be verified.</p>
       <form id="claim">
-        <label for="pk">Repeaterens public key <small>(64 tegn – findes i appen under nodens info)</small></label>
+        <label for="pk">The repeater's public key <small>(64 characters – shown in the app under the node's info)</small></label>
         <input id="pk" class="mono" autocomplete="off" spellcheck="false" required placeholder="1f2e3d4c…">
-        <label for="nm">Dit navn <small>(vises på listen)</small></label>
+        <label for="nm">Your name <small>(shown in the list)</small></label>
         <input id="nm" maxlength="40" autocomplete="name" required>
-        <label for="cid">Dit companion ID <small>(valgfrit – din companions public key, eller de første 8 tegn af den)</small></label>
+        <label for="cid">Your companion ID <small>(optional – your companion's public key, or its first 8 characters)</small></label>
         <input id="cid" class="mono" autocomplete="off" spellcheck="false" placeholder="a1b2c3d4…">
-        <button id="go" type="submit">Lav kode</button>
+        <button id="go" type="submit">Get code</button>
         <div id="claimError" class="error" hidden></div>
       </form>
       <div id="claimResult" class="result" hidden></div>
     </section>
 
     <section class="card">
-      <h2>Sådan foregår det</h2>
+      <h2>How it works</h2>
       <ol>
-        <li>Lav en kode her.</li>
-        <li>Log ind som admin på repeateren (appen eller seriel konsol) og skriv koden ind i owner info:
-          <br><span class="cmd">set owner.info Dit navn ABCDE</span>
-          <br><span class="muted">Andet i owner info, fx placering eller højde, må gerne blive stående.</span></li>
-        <li>Om natten (<span id="win">02:00-05:00</span>) spørger MeshAuth repeateren om dens owner info.
-            Står koden der, er du verificeret.</li>
-        <li>Når du er verificeret, må du gerne fjerne koden igen.</li>
+        <li>Get a code here.</li>
+        <li>Log in to the repeater as admin (app or serial console) and put the code in its owner info:
+          <br><span class="cmd">set owner.info Your name ABCDE</span>
+          <br><span class="muted">Anything else in owner info, such as location or height, can stay.</span></li>
+        <li>At night (<span id="win">02:00-05:00</span>) MeshAuth asks the repeater for its owner info.
+            If the code is there, you are verified.</li>
+        <li>Once you are verified, you may remove the code again.</li>
       </ol>
-      <p class="muted">MeshAuth skal have hørt en advert fra repeateren for at kende vejen til den.
-        Kolonnen <b>Rute</b> viser, om den er kendt. Er den ikke det, så send en advert fra repeateren
-        (<code>advert</code> i konsollen) eller vent, til den selv sender en.</p>
+      <p class="muted">MeshAuth must have heard an advert from the repeater to know the route to it.
+        The <b>Route</b> column shows whether it is known. If it is not, send an advert from the repeater
+        (<code>advert</code> in the console) or wait until it sends one by itself.</p>
     </section>
   </div>
 
   <section class="card">
     <div class="toolbar">
-      <h2 style="margin:0">Noder</h2>
+      <h2 style="margin:0">Nodes</h2>
       <div class="tabs" role="tablist">
-        <button type="button" data-f="all" class="on">Alle</button>
-        <button type="button" data-f="verified">Verificerede</button>
-        <button type="button" data-f="pending">Afventer</button>
+        <button type="button" data-f="all" class="on">All</button>
+        <button type="button" data-f="verified">Verified</button>
+        <button type="button" data-f="pending">Pending</button>
       </div>
-      <input id="search" type="search" placeholder="Søg navn, ejer eller nøgle">
+      <input id="search" type="search" placeholder="Search name, owner or key">
     </div>
     <table>
-      <thead><tr><th>Node</th><th>Ejer</th><th>Status</th><th>Rute</th><th>Sidst tjekket</th></tr></thead>
-      <tbody id="nodes"><tr><td colspan="5" class="empty">Henter …</td></tr></tbody>
+      <thead><tr><th>Node</th><th>Owner</th><th>Status</th><th>Route</th><th>Last checked</th></tr></thead>
+      <tbody id="nodes"><tr><td colspan="5" class="empty">Loading …</td></tr></tbody>
     </table>
   </section>
 
@@ -153,7 +153,7 @@
     </details>
   </section>
 
-  <footer class="muted">MeshAuth er open source ·
+  <footer class="muted">MeshAuth is open source ·
     <a href="https://github.com/Fywqdk/MeshAuth" target="_blank" rel="noopener">GitHub</a></footer>
 </main>
 
@@ -162,10 +162,10 @@ const $ = (id) => document.getElementById(id);
 let nodes = [], filter = "all";
 
 const RESULT = {
-  verified: ["Verificeret", "ok"],
-  code_missing: ["Svarede – koden står ikke i owner info", "warn"],
-  no_answer: ["Intet svar", "bad"],
-  "": ["Ikke tjekket endnu", "idle"],
+  verified: ["Verified", "ok"],
+  code_missing: ["Answered – the code is not in owner info", "warn"],
+  no_answer: ["No answer", "bad"],
+  "": ["Not checked yet", "idle"],
 };
 
 function el(tag, attrs = {}, ...kids) {
@@ -181,28 +181,28 @@ function when(iso) {
   if (!iso) return "–";
   const d = new Date(iso);
   if (isNaN(d)) return iso;
-  return d.toLocaleString("da-DK", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
 function ago(min) {
-  if (min < 60) return `${min} min siden`;
-  if (min < 48 * 60) return `${Math.round(min / 60)} t siden`;
-  return `${Math.round(min / 1440)} dage siden`;
+  if (min < 60) return `${min} min ago`;
+  if (min < 48 * 60) return `${Math.round(min / 60)} h ago`;
+  return `${Math.round(min / 1440)} days ago`;
 }
 
 function renderStatus(s) {
   const conn = $("conn");
   conn.className = "pill " + (s.connected ? "ok" : "bad");
-  conn.textContent = s.connected ? `Forbundet til ${s.companion || "companion"}` : "Ikke forbundet til companion";
+  conn.textContent = s.connected ? `Connected to ${s.companion || "companion"}` : "Not connected to the companion";
   $("check").textContent = s.check
-    ? (s.check === "nightly" ? "Nattens tjek kører nu" : "Manuelt tjek kører nu")
-    : (s.window_done ? `Nattens tjek er kørt (${s.window})` : `Næste tjek: ${s.window}`);
+    ? (s.check === "nightly" ? "Nightly check running" : "Manual check running")
+    : (s.window_done ? `Tonight's check is done (${s.window})` : `Next check: ${s.window}`);
   $("win").textContent = s.window;
   const stats = [
-    [s.verified, "verificerede noder"],
-    [s.pending, "afventer verifikation"],
-    [`${s.rows_with_route}/${s.rows}`, "har en kendt rute"],
-    [s.routes_known, "repeatere hørt i alt"],
+    [s.verified, "verified nodes"],
+    [s.pending, "pending verification"],
+    [`${s.rows_with_route}/${s.rows}`, "have a known route"],
+    [s.routes_known, "repeaters heard in total"],
   ];
   $("stats").replaceChildren(...stats.map(([v, t]) => el("div", { class: "stat" }, el("b", { text: String(v) }), el("span", { text: t }))));
 }
@@ -213,26 +213,26 @@ function renderNodes() {
     (filter === "all" || (filter === "verified") === n.verified) &&
     (!q || [n.name, n.claimed_by, n.claimed_id, n.public_key].some((x) => (x || "").toLowerCase().includes(q))));
   if (!rows.length) {
-    $("nodes").replaceChildren(el("tr", {}, el("td", { colspan: "5", class: "empty", text: nodes.length ? "Ingen noder matcher" : "Ingen noder endnu" })));
+    $("nodes").replaceChildren(el("tr", {}, el("td", { colspan: "5", class: "empty", text: nodes.length ? "No matching nodes" : "No nodes yet" })));
     return;
   }
   $("nodes").replaceChildren(...rows.map((n) => {
     const [text, cls] = n.verified ? RESULT.verified
-      : !n.last_result ? ["Afventer", "idle"]
-      : RESULT[n.last_result] || (n.last_result.startsWith("error") ? ["Fejl ved forespørgsel", "bad"] : [n.last_result, "idle"]);
+      : !n.last_result ? ["Pending", "idle"]
+      : RESULT[n.last_result] || (n.last_result.startsWith("error") ? ["Request failed", "bad"] : [n.last_result, "idle"]);
     const status = el("td", { "data-label": "Status" }, el("span", { class: "pill " + cls, text }));
-    if (n.verified && n.verified_at) status.append(el("span", { class: "sub", text: `siden ${when(n.verified_at)}` }));
-    else if (!n.verified && n.last_result) status.append(el("span", { class: "sub", text: "Prøver igen næste nat" }));
+    if (n.verified && n.verified_at) status.append(el("span", { class: "sub", text: `since ${when(n.verified_at)}` }));
+    else if (!n.verified && n.last_result) status.append(el("span", { class: "sub", text: "Trying again next night" }));
     const route = n.route
-      ? el("td", { "data-label": "Rute" }, `${n.route.hops === 0 ? "Direkte nabo" : n.route.hops + " hop"}`, el("span", { class: "sub", text: `hørt ${ago(n.route.heard_minutes_ago)}` }))
-      : el("td", { "data-label": "Rute" }, el("span", { class: "pill idle", text: "Ukendt" }));
+      ? el("td", { "data-label": "Route" }, `${n.route.hops === 0 ? "Direct neighbour" : n.route.hops + " hop"}`, el("span", { class: "sub", text: `heard ${ago(n.route.heard_minutes_ago)}` }))
+      : el("td", { "data-label": "Route" }, el("span", { class: "pill idle", text: "Unknown" }));
     return el("tr", {},
-      el("td", { "data-label": "Node" }, n.name || el("span", { class: "muted", text: "(navn ukendt)" }),
+      el("td", { "data-label": "Node" }, n.name || el("span", { class: "muted", text: "(name unknown)" }),
         el("span", { class: "sub key", title: n.public_key, text: n.public_key.slice(0, 16) + "…" })),
-      el("td", { "data-label": "Ejer" }, n.claimed_by || "–",
+      el("td", { "data-label": "Owner" }, n.claimed_by || "–",
         n.claimed_id ? el("span", { class: "muted mono", text: ` ${n.claimed_id}` }) : ""),
       status, route,
-      el("td", { "data-label": "Sidst tjekket", text: when(n.last_checked) }));
+      el("td", { "data-label": "Last checked", text: when(n.last_checked) }));
   }));
 }
 
@@ -245,7 +245,7 @@ async function refresh() {
     renderNodes();
   } catch {
     $("conn").className = "pill bad";
-    $("conn").textContent = "MeshAuth svarer ikke";
+    $("conn").textContent = "MeshAuth is not responding";
   }
 }
 
@@ -259,18 +259,18 @@ $("claim").addEventListener("submit", async (ev) => {
       body: JSON.stringify({ public_key: $("pk").value, name: $("nm").value, companion_id: $("cid").value }),
     });
     const d = await r.json();
-    if (!r.ok) throw new Error(d.error || "Noget gik galt");
+    if (!r.ok) throw new Error(d.error || "Something went wrong");
     const box = $("claimResult");
     box.replaceChildren(
-      el("div", { class: "muted", text: d.node_name ? `Din kode til ${d.node_name}:` : "Din kode:" }),
+      el("div", { class: "muted", text: d.node_name ? `Your code for ${d.node_name}:` : "Your code:" }),
       el("div", { class: "code", text: d.code }),
-      el("div", {}, "Skriv på repeaterens konsol:"),
-      el("div", { style: "margin:6px 0 10px" }, el("span", { class: "cmd", text: `set owner.info ${$("nm").value.trim() || "Dit navn"} ${d.code}` })),
-      el("div", { class: "muted", text: "Resten af owner info (placering, højde osv.) er ligegyldig – koden skal bare stå der som et ord for sig selv." }),
+      el("div", {}, "Enter on the repeater's console:"),
+      el("div", { style: "margin:6px 0 10px" }, el("span", { class: "cmd", text: `set owner.info ${$("nm").value.trim() || "Your name"} ${d.code}` })),
+      el("div", { class: "muted", text: "The rest of owner info (location, height, …) does not matter – the code just has to be there as a word of its own." }),
     );
-    if (d.verified) box.append(el("p", { text: "Noden er allerede verificeret med denne kode." }));
-    else box.append(el("p", { class: "muted", text: `${d.existing ? "Noden havde allerede denne kode – den gælder stadig. " : ""}Den tjekkes i nat mellem ${d.window}.` }));
-    if (!d.route_known) box.append(el("p", { class: "muted", text: "MeshAuth har ikke hørt denne repeater endnu. Send en advert fra den, så ruten bliver kendt inden natten." }));
+    if (d.verified) box.append(el("p", { text: "This node is already verified with this code." }));
+    else box.append(el("p", { class: "muted", text: `${d.existing ? "This node already had this code – it is still valid. " : ""}It will be checked tonight between ${d.window}.` }));
+    if (!d.route_known) box.append(el("p", { class: "muted", text: "MeshAuth has not heard this repeater yet. Send an advert from it so the route is known before tonight." }));
     box.hidden = false;
     refresh();
   } catch (e) {
