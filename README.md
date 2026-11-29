@@ -60,12 +60,17 @@ mkdir -p data && cp admins.example.csv data/admins.csv
 ## Commands
 
 ```bash
-python -m meshauth run              # the service: listen all day, check inside CHECK_WINDOW
-python -m meshauth check-now        # check all pending rows now, then exit
+python -m meshauth run              # the service: listen all the time, check inside CHECK_WINDOW
+python -m meshauth status           # what the running service is doing
+python -m meshauth check-now        # check all pending rows now
 python -m meshauth ask <public_key> # print one repeater's owner info (CSV untouched)
-python -m meshauth listen 60        # learn routes from adverts for 60 minutes
+python -m meshauth listen 60        # show repeater adverts as they are heard, for 60 minutes
 python -m meshauth paths            # show which rows have a known route
 ```
+
+The service logs every repeater advert that gives a new route (logger `meshauth.adverts`; echoes of the same advert only at `LOG_LEVEL=DEBUG`).
+
+**The service never has to be stopped.** It listens on a Unix socket (`CONTROL_SOCKET`, by default `meshauth.sock` next to the CSV). `check-now`, `ask` and `listen` send their job there, and the service runs it on its own connection while it keeps listening. Its log is streamed back to your terminal. A lock keeps only one owner request on air at a time: an `ask` during the night's check waits for the current node to finish. If no service is running, the commands connect to the companion themselves.
 
 On a fresh install the service knows no routes yet. Let it run at least a day before the first night, or run `listen` for a while. Repeaters often advertise only every few hours.
 

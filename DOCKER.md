@@ -84,18 +84,19 @@ Uden for tidsvinduet sender tjenesten intet. Den lytter kun efter adverts og gem
 
 ## 6. Kør kommandoerne manuelt
 
-Kommandoerne bruger samme forbindelse til noden som tjenesten. **Stop derfor tjenesten først**, ellers kæmper de to om noden:
+Tjenesten skal **ikke** stoppes. Kommandoerne sendes til den kørende tjeneste via `data/meshauth.sock`, og den udfører dem på sin egen forbindelse, mens den lytter videre. Dens log vises i din terminal, mens kommandoen kører.
 
 ```bash
-docker compose stop
-docker compose run --rm meshauth paths              # hvilke rækker har en kendt rute
-docker compose run --rm meshauth listen 30          # vis adverts i 30 minutter
+docker compose run --rm meshauth status             # hvad laver tjenesten lige nu
+docker compose run --rm meshauth listen 30          # vis adverts i 30 minutter (Ctrl+C stopper)
 docker compose run --rm meshauth ask <public_key>   # hent én repeaters owner info
 docker compose run --rm meshauth check-now          # tjek alle ventende rækker nu
-docker compose start
+docker compose run --rm meshauth paths              # hvilke rækker har en kendt rute
 ```
 
-`paths` taler ikke med noden, så den kan køres, mens tjenesten kører.
+Der sendes kun én owner-forespørgsel ad gangen. Kører natten tjek, venter en `ask`, til den aktuelle node er færdig. Kører tjenesten ikke, forbinder kommandoerne selv til noden.
+
+Adverts kan også følges direkte i tjenestens log med `docker compose logs -f`.
 
 ## 7. USB i stedet for TCP (valgfrit)
 

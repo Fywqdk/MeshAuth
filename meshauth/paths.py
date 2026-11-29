@@ -92,6 +92,15 @@ def parse_flood_advert(raw: bytes) -> Advert | None:
     return Advert(raw[end : end + 32].hex(), hops, hash_size, name)
 
 
+def describe_advert(advert: Advert, stored: bool, csv_status: str | None = None) -> str:
+    """One line for the log: ★ name key hops [route] [CSV status]."""
+    route = ",".join(reversed(advert.hops)) or "direct neighbour"
+    mark = "★" if csv_status else " "
+    status = f"  [in CSV, {csv_status}]" if csv_status else ""
+    note = "" if stored else "  (repeat – kept the shorter or equal route)"
+    return f"{mark} {advert.name or '?':<24} {advert.key[:12]}  {len(advert.hops)} hops [{route}]{status}{note}"
+
+
 class PathCache:
     def __init__(self, path: str | os.PathLike):
         self.path = Path(path)

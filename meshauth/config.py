@@ -45,6 +45,9 @@ class Config:
     # Files
     admins_csv: str = field(default_factory=lambda: os.getenv("ADMINS_CSV", "admins.csv"))
     path_cache: str = field(default_factory=lambda: os.getenv("PATH_CACHE", "path_cache.json"))
+    # Unix socket the running service listens on for commands (ask, check-now, ...).
+    # Default: meshauth.sock next to the CSV, so host and container share it via ./data.
+    control_socket: str = field(default_factory=lambda: os.getenv("CONTROL_SOCKET", ""))
 
     # When to check (local time). Outside the window the service only listens for adverts.
     check_window: tuple[time, time] = field(default_factory=lambda: parse_window(os.getenv("CHECK_WINDOW", "02:00-05:00")))
@@ -66,6 +69,10 @@ class Config:
     remove_added_contacts: bool = field(default_factory=lambda: _bool("REMOVE_ADDED_CONTACTS", True))
 
     log_level: str = field(default_factory=lambda: os.getenv("LOG_LEVEL", "INFO"))
+
+    def __post_init__(self) -> None:
+        if not self.control_socket:
+            self.control_socket = os.path.join(os.path.dirname(self.admins_csv) or ".", "meshauth.sock")
 
     def validate(self) -> None:
         if self.connection not in ("tcp", "serial"):

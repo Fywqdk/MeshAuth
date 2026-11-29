@@ -1,10 +1,15 @@
 """Command line entry point.
 
     python -m meshauth run              # the service (listen all day, check at night)
-    python -m meshauth check-now        # check all pending rows right now, then exit
+    python -m meshauth status           # what the running service is doing
+    python -m meshauth check-now        # check all pending rows right now
     python -m meshauth ask <public_key> # ask one repeater for its owner info (no CSV changes)
-    python -m meshauth listen [minutes] # only learn routes from adverts for a while
+    python -m meshauth listen [minutes] # show repeater adverts as they are heard
     python -m meshauth paths            # show which rows have a known route
+
+check-now, ask and listen are sent to the running service if there is one
+(via CONTROL_SOCKET), so it never has to be stopped. Without a service they
+connect to the companion themselves.
 """
 from __future__ import annotations
 
@@ -14,8 +19,9 @@ import logging
 import time
 from datetime import datetime
 
+from . import control
 from .config import Config
-from .paths import PathCache
+from .paths import PathCache, describe_advert
 from .radio import Radio
 from .registry import PUBKEY_RE, Entry, Registry, RegistryError
 from .service import run_service
@@ -64,16 +70,9 @@ async def cmd_listen(cfg: Config, minutes: float) -> None:
         if seen is None:
             return
         advert, stored = seen
-        route = ",".join(reversed(advert.hops)) or "direct neighbour"
         entry = wanted.get(advert.key)
-        mark = "★" if entry else " "
-        status = f"  [in CSV, {'verified' if entry.verified else 'pending'}]" if entry else ""
-        note = "" if stored else "  (repeat – kept the shorter or equal route)"
-        print(
-            f"{datetime.now():%H:%M:%S} {mark} {advert.name or '?':<24} {advert.key[:12]}  "
-            f"{len(advert.hops)} hops [{route}]{status}{note}",
-            flush=True,
-        )
+        status = ("verified" if entry.verified else "pending") if entry else None
+        print(f"{datetime.now():%H:%M:%S} {describe_advert(advert, stored, status)}", flush=True)
 
     async def go(_radio: Radio) -> None:
         print(f"Listening for repeater adverts for {minutes:g} min … (Ctrl+C to stop)")
@@ -106,7 +105,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(prog="meshauth", description="Verify repeater owners via MeshCore owner info")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("run", help="run the service")
-    sub.add_parser("check-now", help="check all pending rows now and exit")
+    sub.add_parser("status", help="show what the running service is doing")
+    sub.add_parser("check-now", help="check all pending rows now")
     ask = sub.add_parser("ask", help="ask one repeater for its owner info")
     ask.add_argument("public_key")
     listen = sub.add_parser("listen", help="learn routes from adverts for a while")
@@ -116,22 +116,42 @@ def main() -> None:
 
     cfg = Config()
     logging.basicConfig(level=cfg.log_level.upper(), format="%(asctime)s %(levelname)-7s %(name)s: %(message)s")
-    if args.cmd != "paths":
-        cfg.validate()
     try:
+        if args.cmd == "paths":
+            cmd_paths(cfg)
+            return
+        if args.cmd == "status":
+            ok = asyncio.run(control.call(cfg, {"cmd": "status"}))
+            if ok is None:
+                raise SystemExit(f"No MeshAuth service is running (no socket at {cfg.control_socket})")
+            return
+        if args.cmd == "ask":
+            key = args.public_key.strip().lower()
+            if not PUBKEY_RE.match(key):
+                raise SystemExit("public_key must be the full key, 64 hex characters")
+            request = {"cmd": "ask", "key": key}
+        elif args.cmd == "check-now":
+            request = {"cmd": "check-now"}
+        elif args.cmd == "listen":
+            request = {"cmd": "listen", "minutes": args.minutes}
+        else:
+            request = None
+
+        if request:
+            ok = asyncio.run(control.call(cfg, request))
+            if ok is not None:
+                raise SystemExit(0 if ok else 1)
+            # No service running – talk to the companion directly.
+
+        cfg.validate()
         if args.cmd == "run":
             asyncio.run(run_service(cfg))
         elif args.cmd == "check-now":
             asyncio.run(cmd_check_now(cfg))
         elif args.cmd == "ask":
-            key = args.public_key.strip().lower()
-            if not PUBKEY_RE.match(key):
-                raise SystemExit("public_key must be the full key, 64 hex characters")
             asyncio.run(cmd_ask(cfg, key))
         elif args.cmd == "listen":
             asyncio.run(cmd_listen(cfg, args.minutes))
-        elif args.cmd == "paths":
-            cmd_paths(cfg)
     except RegistryError as e:
         raise SystemExit(str(e))
     except KeyboardInterrupt:

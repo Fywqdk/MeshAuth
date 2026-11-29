@@ -129,8 +129,14 @@ async def run_cycle(
     registry: Registry,
     cache: PathCache,
     should_stop: Callable[[], bool] = lambda: False,
+    lock: asyncio.Lock | None = None,
 ) -> dict[str, int]:
-    """Check every pending row once. Returns a count per result."""
+    """Check every pending row once. Returns a count per result.
+
+    *lock* is held while a node is being asked, so other users of the radio
+    (a manual `ask` sent to the service) slot in between nodes.
+    """
+    lock = lock or asyncio.Lock()
     entries, warnings = registry.load()
     for w in warnings:
         log.warning("%s: %s", registry.path.name, w)
@@ -152,7 +158,8 @@ async def run_cycle(
         if len(_normalise(entry.admin_code)) < 6:
             log.warning("%s: admin_code %r is very short – it could match by accident", label, entry.admin_code)
         started = time.monotonic()
-        result = await check_entry(radio, cache, entry, cfg, label)
+        async with lock:
+            result = await check_entry(radio, cache, entry, cfg, label)
         counts[result.status] = counts.get(result.status, 0) + 1
         log.info("── [%d/%d] %s: %s (%.0f s)", i + 1, len(todo), label, RESULT_TEXT.get(result.status, result.status),
                  time.monotonic() - started)

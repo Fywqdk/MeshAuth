@@ -288,3 +288,125 @@ def test_window_across_midnight():
     assert in_window(t(23, 30), s, e) and in_window(t(1, 0), s, e) and not in_window(t(12, 0), s, e)
     assert window_started_on(datetime(2026, 1, 2, 1, 0), s, e).day == 1
     assert window_started_on(datetime(2026, 1, 2, 23, 30), s, e).day == 2
+
+
+# -- service + control socket ------------------------------------------------
+
+from meshauth import control
+from meshauth.service import Service
+
+
+def make_service(tmp_path, answers, delay=0.0):
+    p = tmp_path / "admins.csv"
+    p.write_text(f"public_key,admin_code,verified\n{KEY_A},CODE-AAAA,false\n{KEY_B},CODE-BBBB,true\n")
+    c = cfg(admins_csv=str(p), path_cache=str(tmp_path / "paths.json"),
+            control_socket=str(tmp_path / "meshauth.sock"))
+    svc = Service(c)
+    svc.reload_registry()
+    radio = FakeRadio(answers, delay)
+    radio.mc = object()
+    radio.lost = asyncio.Event()
+    svc.radio = radio
+    return svc, c
+
+
+def run_with_service(svc, coro_fn):
+    async def go():
+        server = await control.serve(svc)
+        try:
+            return await coro_fn()
+        finally:
+            server.close()
+            control.cleanup(svc.cfg)
+    return asyncio.run(go())
+
+
+def test_control_status_and_ask(tmp_path, capsys):
+    svc, c = make_service(tmp_path, {KEY_A: {("", 0): OwnerReply("Rep A", "hello CODE-AAAA")}})
+
+    async def go():
+        assert await control.call(c, {"cmd": "status"}) is True
+        assert await control.call(c, {"cmd": "ask", "key": KEY_A}) is True
+        assert await control.call(c, {"cmd": "ask", "key": "nope"}) is False
+
+    run_with_service(svc, go)
+    out = capsys.readouterr().out
+    assert "1 pending" in out and "connected" in out
+    assert "owner info: hello CODE-AAAA" in out
+    assert "attempt 1/1" in out  # progress is streamed back
+    assert "64 hex" in out
+    # ask never touches the CSV
+    assert {e.public_key: e.verified for e in Registry(c.admins_csv).load()[0]}[KEY_A] is False
+
+
+def test_control_check_now_updates_csv(tmp_path, capsys):
+    svc, c = make_service(tmp_path, {KEY_A: {("", 0): OwnerReply("Rep A", "CODE-AAAA")}})
+
+    async def go():
+        assert await control.call(c, {"cmd": "check-now"}) is True
+
+    run_with_service(svc, go)
+    assert "verified" in capsys.readouterr().out
+    assert Registry(c.admins_csv).load()[0][0].verified is True
+
+
+def test_control_listen_streams_adverts(tmp_path, capsys):
+    svc, c = make_service(tmp_path, {})
+
+    async def go():
+        task = asyncio.create_task(control.call(c, {"cmd": "listen", "minutes": 0.01}))
+        await asyncio.sleep(0.1)
+        svc.on_raw(advert(KEY_A, [b"\x01"]))
+        svc.on_raw(advert(KEY_C, []))
+        assert await task is True
+
+    run_with_service(svc, go)
+    out = capsys.readouterr().out
+    assert "★ Rep Aarhus" in out and "[in CSV, pending]" in out
+    assert "direct neighbour" in out
+    assert "Routes known: 2 (+2)" in out
+
+
+def test_ask_waits_for_running_node(tmp_path, capsys):
+    """A manual ask while the radio is busy waits instead of sending at the same time."""
+    svc, c = make_service(tmp_path, {}, delay=0.2)
+
+    async def go():
+        async with svc.radio_lock:
+            task = asyncio.create_task(control.call(c, {"cmd": "ask", "key": KEY_A}))
+            await asyncio.sleep(0.1)
+            assert svc.radio.asked == []
+        assert await task is True
+        assert len(svc.radio.asked) == 1
+
+    run_with_service(svc, go)
+    assert "radio busy" in capsys.readouterr().out
+
+
+def test_no_service_means_none(tmp_path):
+    c = cfg(control_socket=str(tmp_path / "none.sock"))
+    assert asyncio.run(control.call(c, {"cmd": "status"})) is None
+
+
+def test_second_service_refused(tmp_path):
+    svc, c = make_service(tmp_path, {})
+
+    async def go():
+        with pytest.raises(SystemExit):
+            await control.serve(Service(c))
+
+    run_with_service(svc, go)
+
+
+def test_nightly_cycle_marks_window_done_but_manual_does_not(tmp_path):
+    svc, c = make_service(tmp_path, {})
+    svc.cfg.check_window = (__import__("datetime").time(0, 0), __import__("datetime").time(23, 59, 59))
+
+    async def go():
+        await svc.start_cycle("manual")
+        assert svc.done_for is None
+        await svc.start_cycle("nightly")
+        assert svc.done_for is not None
+        assert "tonight's check done" in svc.status_text()
+
+    asyncio.run(go())
