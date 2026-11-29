@@ -12,6 +12,7 @@ import argparse
 import asyncio
 import logging
 import time
+from datetime import datetime
 
 from .config import Config
 from .paths import PathCache
@@ -21,9 +22,9 @@ from .service import run_service
 from .verifier import candidate_routes, check_entry, run_cycle
 
 
-async def _with_radio(cfg: Config, cache: PathCache, fn):
+async def _with_radio(cfg: Config, cache: PathCache, fn, on_raw_packet=None):
     radio = Radio(cfg)
-    name = await radio.connect(on_raw_packet=cache.observe)
+    name = await radio.connect(on_raw_packet=on_raw_packet or cache.observe)
     logging.getLogger("meshauth").info("Connected to companion %r", name)
     try:
         return await fn(radio)
@@ -55,15 +56,36 @@ async def cmd_ask(cfg: Config, key: str) -> None:
 async def cmd_listen(cfg: Config, minutes: float) -> None:
     cache = PathCache(cfg.path_cache)
     before = len(cache.paths)
+    try:
+        wanted = {e.public_key: e for e in Registry(cfg.admins_csv).load()[0]}
+    except RegistryError:
+        wanted = {}
+
+    def on_raw(raw: bytes) -> None:
+        seen = cache.observe(raw)
+        if seen is None:
+            return
+        advert, stored = seen
+        route = ",".join(reversed(advert.hops)) or "direct neighbour"
+        entry = wanted.get(advert.key)
+        mark = "★" if entry else " "
+        status = f"  [in CSV, {'verified' if entry.verified else 'pending'}]" if entry else ""
+        note = "" if stored else "  (repeat – kept the shorter or equal route)"
+        print(
+            f"{datetime.now():%H:%M:%S} {mark} {advert.name or '?':<24} {advert.key[:12]}  "
+            f"{len(advert.hops)} hops [{route}]{status}{note}",
+            flush=True,
+        )
 
     async def go(_radio: Radio) -> None:
         print(f"Listening for repeater adverts for {minutes:g} min … (Ctrl+C to stop)")
+        print("★ = repeater in the CSV")
         try:
             await asyncio.sleep(minutes * 60)
         finally:
             print(f"Routes known: {len(cache.paths)} ({len(cache.paths) - before:+d})")
 
-    await _with_radio(cfg, cache, go)
+    await _with_radio(cfg, cache, go, on_raw_packet=on_raw)
 
 
 def cmd_paths(cfg: Config) -> None:

@@ -23,18 +23,18 @@ def advert(key: str, hops: list[bytes], node_type=2, route=1) -> bytes:
     header = (0x04 << 2) | route
     pre = bytes([header]) + (b"\0\0\0\0" if route == 0 else b"")
     path = bytes([len(hops) | ((hash_size - 1) << 6)]) + b"".join(hops)
-    payload = bytes.fromhex(key) + struct.pack("<I", 1) + b"\x11" * 64 + bytes([0x80 | node_type]) + b"name"
+    payload = bytes.fromhex(key) + struct.pack("<I", 1) + b"\x11" * 64 + bytes([0x90 | node_type]) + b"\0" * 8 + b"Rep Aarhus"
     return pre + path + payload
 
 
 # -- parsing ---------------------------------------------------------------
 
 def test_parse_flood_advert_one_byte_hashes():
-    assert parse_flood_advert(advert(KEY_A, [b"\x01", b"\x02"])) == (KEY_A, ["01", "02"], 1)
+    assert parse_flood_advert(advert(KEY_A, [b"\x01", b"\x02"])) == (KEY_A, ["01", "02"], 1, "Rep Aarhus")
 
 
 def test_parse_flood_advert_two_byte_hashes_and_transport():
-    assert parse_flood_advert(advert(KEY_A, [b"\x01\x0a", b"\x02\x0b"], route=0)) == (KEY_A, ["010a", "020b"], 2)
+    assert parse_flood_advert(advert(KEY_A, [b"\x01\x0a", b"\x02\x0b"], route=0)) == (KEY_A, ["010a", "020b"], 2, "Rep Aarhus")
 
 
 def test_parse_ignores_companions_and_direct_packets():
@@ -53,8 +53,8 @@ def test_route_is_reversed_by_hop():
 
 def test_shortest_route_kept_within_a_burst():
     cache = PathCache("/nonexistent/x.json")
-    cache.observe(advert(KEY_A, [b"\x01", b"\x02"]))
-    cache.observe(advert(KEY_A, [b"\x01", b"\x02", b"\x03"]))
+    assert cache.observe(advert(KEY_A, [b"\x01", b"\x02"]))[1] is True
+    assert cache.observe(advert(KEY_A, [b"\x01", b"\x02", b"\x03"]))[1] is False
     assert cache.get(KEY_A, 14).hops == ["01", "02"]
     cache.observe(advert(KEY_A, [b"\x05"]))
     assert cache.get(KEY_A, 14).hops == ["05"]

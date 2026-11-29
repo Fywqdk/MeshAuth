@@ -22,6 +22,7 @@ import tempfile
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 log = logging.getLogger(__name__)
 
@@ -43,13 +44,22 @@ class HeardPath:
         return "".join(reversed(self.hops)), self.hash_size - 1
 
 
-def parse_flood_advert(raw: bytes) -> tuple[str, list[str], int] | None:
-    """Return (public_key_hex, hops, hash_size) for a repeater's flood ADVERT, else None.
+class Advert(NamedTuple):
+    key: str          # public key, hex
+    hops: list[str]   # hop hashes, from the node towards us
+    hash_size: int
+    name: str
+
+
+def parse_flood_advert(raw: bytes) -> Advert | None:
+    """Return the advert if *raw* is a repeater's flood ADVERT, else None.
 
     Packet: [header][transport codes:4 if TRANSPORT_*][path_len][path][payload]
     path_len: low 6 bits = hop count, top 2 bits = hash size - 1.
     ADVERT payload: [public key:32][timestamp:4][signature:64][flags:1][...]
     flags: low 4 bits = node type (2 = repeater). Only repeaters answer owner requests.
+    After flags, optional by flag bit: 0x10 lat+lon (8), 0x20 feature 1 (2),
+    0x40 feature 2 (2), 0x80 name (rest of the payload).
     """
     if len(raw) < 2:
         return None
@@ -69,10 +79,16 @@ def parse_flood_advert(raw: bytes) -> tuple[str, list[str], int] | None:
     end = i + hop_count * hash_size
     if len(raw) < end + ADVERT_FLAGS_OFFSET + 1:
         return None
-    if raw[end + ADVERT_FLAGS_OFFSET] & 0x0F != ADV_TYPE_REPEATER:
+    flags = raw[end + ADVERT_FLAGS_OFFSET]
+    if flags & 0x0F != ADV_TYPE_REPEATER:
         return None
     hops = [raw[j : j + hash_size].hex() for j in range(i, end, hash_size)]
-    return raw[end : end + 32].hex(), hops, hash_size
+    name = ""
+    if flags & 0x80:
+        n = end + ADVERT_FLAGS_OFFSET + 1
+        n += 8 * bool(flags & 0x10) + 2 * bool(flags & 0x20) + 2 * bool(flags & 0x40)
+        name = raw[n:].split(b"\x00", 1)[0].decode("utf-8", errors="replace")
+    return Advert(raw[end : end + 32].hex(), hops, hash_size, name)
 
 
 class PathCache:
@@ -107,21 +123,25 @@ class PathCache:
         os.replace(tmp, self.path)
         self._dirty = False
 
-    def observe(self, raw: bytes) -> str | None:
-        """Record the path if *raw* is a repeater's flood advert. Returns its key."""
-        parsed = parse_flood_advert(raw)
-        if parsed is None:
+    def observe(self, raw: bytes) -> tuple[Advert, bool] | None:
+        """Record the path if *raw* is a repeater's flood advert.
+
+        Returns (advert, stored) – stored is False when a shorter route from
+        the same burst was kept instead – or None if *raw* is not one.
+        """
+        advert = parse_flood_advert(raw)
+        if advert is None:
             return None
-        key, hops, hash_size = parsed
+        key, hops, hash_size, _ = advert
         now = time.time()
         old = self.paths.get(key)
         # The same advert often arrives several times via different repeaters.
         # Within one burst, keep the shortest route.
         if old and now - old.heard_at < DUPLICATE_WINDOW and len(old.hops) <= len(hops):
-            return key
+            return advert, False
         self.paths[key] = HeardPath(hops, hash_size, now)
         self._dirty = True
-        return key
+        return advert, True
 
     def get(self, key: str, max_age_days: int) -> HeardPath | None:
         p = self.paths.get(key)
