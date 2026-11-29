@@ -144,4 +144,11 @@ pct push <id> deploy/install-lxc.sh /root/install-lxc.sh
 pct exec <id> -- bash /root/install-lxc.sh
 ```
 
-Scriptet spørger efter companion-nodens IP og et GitHub-token med læseadgang til repoet. Tokenet gemmes ikke. Kør scriptet igen for at opdatere. Se kommentaren øverst i scriptet for detaljer.
+Scriptet spørger efter companion-nodens IP. Du kan også hente det direkte i LXC'en:
+
+```bash
+apt-get update && apt-get install -y curl
+curl -fsSLo /root/install-lxc.sh https://raw.githubusercontent.com/Fywqdk/MeshAuth/main/deploy/install-lxc.sh
+bash /root/install-lxc.sh
+```
+ Kør scriptet igen for at opdatere. Se kommentaren øverst i scriptet for detaljer.

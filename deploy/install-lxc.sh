@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Install or update MeshAuth on Debian 12/13 (e.g. a Proxmox LXC) as a systemd service.
 #
-#   bash install-lxc.sh            first install: asks for the companion's IP and a GitHub token
+#   bash install-lxc.sh            first install: asks for the companion's IP
 #   bash install-lxc.sh            again later: updates to the latest code and restarts
 #
 # Settings can also be given as environment variables, so it runs without questions:
-#   GITHUB_TOKEN=...  MESH_HOST=192.168.1.60  bash install-lxc.sh
+#   MESH_HOST=192.168.1.60  bash install-lxc.sh
 #
 # Other variables:
-#   MESHAUTH_REPO    git URL (default: the private GitHub repo)
+#   MESHAUTH_REPO    git URL (default: https://github.com/Fywqdk/MeshAuth)
+#   GITHUB_TOKEN     only needed if MESHAUTH_REPO points to a private GitHub repo
 #   MESHAUTH_BRANCH  branch to install (default: main)
 #   MESH_PORT        companion TCP port (default: 5000)
 #   WEB_PORT         web interface port (default: 8080)
@@ -53,11 +54,6 @@ install -d -m 750 -o "$USER_NAME" -g "$USER_NAME" "$DATA"
 # written to disk (not in .git/config, not in the env file).
 git_auth=()
 if [[ "$REPO" == https://github.com/* ]]; then
-    if [ -z "${GITHUB_TOKEN:-}" ] && [ -t 0 ]; then
-        echo "The repo is private. Paste a GitHub token with read access to it"
-        echo "(fine-grained token, repository access: MeshAuth, permission: Contents read-only)."
-        read -r -s -p "GitHub token (empty = try without): " GITHUB_TOKEN; echo
-    fi
     if [ -n "${GITHUB_TOKEN:-}" ]; then
         basic=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)
         git_auth=(-c "http.extraHeader=Authorization: Basic $basic")
@@ -71,7 +67,7 @@ if [ -d "$APP/.git" ]; then
 else
     say "Fetching code into $APP"
     git "${git_auth[@]}" clone -q --branch "$BRANCH" "$REPO" "$APP" \
-        || die "git clone failed – check the token / URL"
+        || die "git clone failed – check the URL (and GITHUB_TOKEN for a private repo)"
 fi
 git config --global --add safe.directory "$APP" 2>/dev/null || true
 
