@@ -43,9 +43,9 @@ public_key,admin_code,verified
 | `last_checked` | service | time of the last attempt |
 | `last_result` | service | `verified`, `code_missing` (answered, but the code isn't there), `no_answer` or `error: …` |
 | `verified_at` | service | when the code was first seen |
-| `claimed_by`, `claimed_at` | web page | who asked for the current code, and when |
+| `claimed_by`, `claimed_id`, `claimed_at` | web page | the owner's name, their companion ID (optional user id: the companion's public key or its first 8+ hex characters) and when the code was made |
 
-Any other columns (e-mail, user ID, …) are kept as they are. Comma, semicolon and tab are all accepted as separators. The code is matched case-insensitively, spaces inside it are ignored, and it must stand as a word of its own (not glued to other letters or digits), so a short code can't match by accident. Owner info holds at most 119 characters. The web page makes 5-character codes; that is plenty, since a code only proves something for the one node it belongs to.
+Any other columns (e-mail, user ID, …) are kept as they are. Comma, semicolon and tab are all accepted as separators. The code is matched case-insensitively, spaces inside it are ignored, and it must stand as a word of its own (not glued to other letters or digits), so a short code can't match by accident. Owner info holds at most 119 characters. The web page makes 5-character codes; that is plenty, since a code only proves something for the one node it belongs to. A node's code never changes once made: asking again shows the same code. Only someone with admin access to the node can put it in owner info, so showing it again gives nothing away. Anything else in owner info (location, antenna height, …) is ignored.
 
 The file is written atomically and re-read before each update, under an `flock` on `admins.csv.lock`. If the website writes to the same file, it should take the same lock. If the site grows, swap `registry.py` for a database. The rest of the service only uses `load()` and `update()`.
 

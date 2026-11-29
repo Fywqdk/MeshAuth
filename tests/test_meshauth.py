@@ -441,30 +441,40 @@ def test_web_claim_new_existing_and_verified(tmp_path):
     svc.cache.observe(advert(KEY_C, [b"\x01"]))
 
     async def go(client):
-        r = await client.post("/api/claim", json={"public_key": " " + KEY_C.upper() + " ", "name": "=Morten OZ1ABC"})
+        r = await client.post("/api/claim", json={"public_key": " " + KEY_C.upper() + " ", "name": "=Morten",
+                                                  "companion_id": "A1B2 C3D4"})
         d = await r.json()
-        assert r.status == 200 and len(d["code"]) == 5 and d["replaced"] is False
+        assert r.status == 200 and len(d["code"]) == 5 and d["existing"] is False and d["verified"] is False
         assert d["node_name"] == "Rep Aarhus" and d["route_known"] is True
         first = d["code"]
         text = (tmp_path / "admins.csv").read_text()
-        assert "Morten OZ1ABC" in text and "=Morten" not in text  # no spreadsheet formulas
+        assert "Morten" in text and "=Morten" not in text  # no spreadsheet formulas
+        assert "a1b2c3d4" in text
 
+        # Codes never change: asking again gives the same code and keeps the first owner.
         r = await client.post("/api/claim", json={"public_key": KEY_C, "name": "Someone else"})
         d = await r.json()
-        assert d["replaced"] is True and d["code"] != first
+        assert d["existing"] is True and d["code"] == first
 
-        r = await client.post("/api/claim", json={"public_key": KEY_B})  # already verified
-        assert r.status == 409
-        r = await client.post("/api/claim", json={"public_key": "abc"})
-        assert r.status == 400
+        r = await client.post("/api/claim", json={"public_key": KEY_B, "name": "X"})  # already verified
+        d = await r.json()
+        assert r.status == 200 and d["verified"] is True and d["existing"] is True
+        for bad in ({"public_key": "abc", "name": "X"}, {"public_key": KEY_C},
+                    {"public_key": KEY_C, "name": "X", "companion_id": "a1b2"},
+                    {"public_key": KEY_C, "name": "X", "companion_id": "nothex!!"}):
+            r = await client.post("/api/claim", json=bad)
+            assert r.status == 400, bad
         r = await client.post("/api/claim", data="not json")
         assert r.status == 400
-        return d["code"]
+        r = await client.get("/api/overview")
+        node = next(n for n in (await r.json())["nodes"] if n["public_key"] == KEY_C)
+        assert node["claimed_by"] == "Morten" and node["claimed_id"] == "a1b2c3d4" and "admin_code" not in node
+        return first
 
     code = with_client(svc, go)
     rows = {e.public_key: e for e in Registry(c.admins_csv).load()[0]}
     assert rows[KEY_C].admin_code == code and rows[KEY_C].verified is False
-    assert "Someone else" in (tmp_path / "admins.csv").read_text()  # the new code belongs to the new claimant
+    assert "Someone else" not in (tmp_path / "admins.csv").read_text()
     assert KEY_C in svc.known  # the service sees the new row at once
 
 

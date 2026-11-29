@@ -34,8 +34,10 @@ from pathlib import Path
 
 REQUIRED = ("public_key", "admin_code", "verified")
 MANAGED = ("node_name", "last_checked", "last_result", "verified_at")
-CLAIM_COLUMNS = ("claimed_by", "claimed_at")
+CLAIM_COLUMNS = ("claimed_by", "claimed_id", "claimed_at")
 PUBKEY_RE = re.compile(r"^[0-9a-f]{64}$")
+# Companion ID used as a user id: the owner's own public key, or at least its first 8 hex chars.
+COMPANION_ID_RE = re.compile(r"^[0-9a-f]{8,64}$")
 
 # No 0/O, 1/I/L – easy to read off a screen and type into a node's CLI.
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -73,10 +75,6 @@ class Entry:
 
 
 class RegistryError(Exception):
-    pass
-
-
-class AlreadyVerified(RegistryError):
     pass
 
 
@@ -157,30 +155,35 @@ class Registry:
         with self._locked():
             return self._read()[1]
 
-    def claim(self, public_key: str, claimed_by: str, now: str) -> tuple[str, bool]:
-        """Give *public_key* a fresh code. Returns (code, replaced_an_old_code).
+    def claim(self, public_key: str, claimed_by: str, claimed_id: str, now: str) -> tuple[str, bool]:
+        """Return the code for *public_key*, making one if the node has none.
 
-        One row per node. A pending row gets a new code (the old one stops
-        working); a verified row is left alone.
+        Returns (code, existing). A code never changes once it is made: only
+        someone with admin access to the node can put it in owner info, so
+        handing the same code out again gives nothing away. Asking again only
+        fills in the name / companion ID if the row has none yet.
         """
         with self._locked():
             fields, rows = self._read()
             fields += [c for c in MANAGED + CLAIM_COLUMNS if c not in fields]
-            code = new_code({r.get("admin_code", "").upper() for r in rows})
-            values = {"admin_code": code, "claimed_by": claimed_by, "claimed_at": now,
-                      "last_result": "", "last_checked": ""}
             for r in rows:
                 if r.get("public_key", "").lower() == public_key:
-                    if parse_bool(r.get("verified")):
-                        raise AlreadyVerified(public_key)
-                    r.update(values)
-                    replaced = True
+                    row, existing = r, bool(r.get("admin_code"))
                     break
             else:
-                rows.append({"public_key": public_key, "verified": "false", **values})
-                replaced = False
-            self._write(fields, rows)
-        return code, replaced
+                row, existing = {"public_key": public_key, "verified": "false"}, False
+                rows.append(row)
+            changed = not existing
+            if not existing:
+                row["admin_code"] = new_code({r.get("admin_code", "").upper() for r in rows})
+                row["claimed_at"] = now
+            for col, value in (("claimed_by", claimed_by), ("claimed_id", claimed_id)):
+                if value and not row.get(col):
+                    row[col] = value
+                    changed = True
+            if changed:
+                self._write(fields, rows)
+            return row["admin_code"], existing
 
     def update(self, public_key: str, **values: str | bool) -> None:
         """Set columns on the row for *public_key*, re-reading the file first."""

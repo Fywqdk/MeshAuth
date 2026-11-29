@@ -2,7 +2,7 @@
 
     GET  /               the page (web/index.html)
     GET  /api/overview   service status + all nodes in the CSV (no codes)
-    POST /api/claim      {"public_key": "...", "name": "..."} → a new 5-character code
+    POST /api/claim      {"public_key", "name", "companion_id"?} → the node's 5-character code
     GET  /api/log        live log as Server-Sent Events (last lines first)
 
 There is no login. It is meant for the LAN; put it behind a reverse proxy
@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 from aiohttp import web
 
 from .control import LOG_FORMAT, ensure_info_flows
-from .registry import PUBKEY_RE, AlreadyVerified, RegistryError, clean_text, parse_bool
+from .registry import COMPANION_ID_RE, PUBKEY_RE, RegistryError, clean_text, parse_bool
 from .verifier import now_iso
 
 if TYPE_CHECKING:
@@ -66,6 +66,7 @@ def node_rows(service: "Service") -> list[dict]:
             "public_key": key,
             "name": r.get("node_name") or (cache.paths[key].name if key in cache.paths else ""),
             "claimed_by": r.get("claimed_by", ""),
+            "claimed_id": r.get("claimed_id", "")[:8],
             "claimed_at": r.get("claimed_at", ""),
             "verified": parse_bool(r.get("verified")),
             "verified_at": r.get("verified_at", ""),
@@ -103,22 +104,30 @@ def make_app(service: "Service") -> web.Application:
             return web.json_response({"error": "Ugyldig forespørgsel"}, status=400)
         key = re.sub(r"\s+", "", str(body.get("public_key", ""))).lower()
         name = clean_text(str(body.get("name", "")))
+        companion = re.sub(r"\s+", "", str(body.get("companion_id", ""))).lower()
         if not PUBKEY_RE.match(key):
             return web.json_response(
                 {"error": "Public key skal være nodens fulde nøgle: 64 tegn 0-9 og a-f."}, status=400)
+        if not name:
+            return web.json_response({"error": "Skriv dit navn."}, status=400)
+        if companion and not COMPANION_ID_RE.match(companion):
+            return web.json_response(
+                {"error": "Companion ID skal være din companions public key (mindst de første 8 tegn, 0-9 og a-f)."},
+                status=400)
         try:
-            code, replaced = service.registry.claim(key, name, now_iso())
-        except AlreadyVerified:
-            return web.json_response({"error": "Denne node er allerede verificeret."}, status=409)
+            code, existing = service.registry.claim(key, name, companion, now_iso())
         except RegistryError as e:
             return web.json_response({"error": str(e)}, status=500)
         service.reload_registry()
         heard = service.cache.get(key, service.cfg.path_max_age_days)
-        log.info("New code for %s%s%s", key[:8], f" ({heard.name})" if heard and heard.name else "",
-                 f", claimed by {name}" if name else "")
+        if not existing:
+            log.info("New code for %s%s, claimed by %s", key[:8],
+                     f" ({heard.name})" if heard and heard.name else "", name)
+        entry = service.known.get(key)
         return web.json_response({
             "code": code,
-            "replaced": replaced,
+            "existing": existing,
+            "verified": bool(entry and entry.verified),
             "node_name": heard.name if heard else "",
             "route_known": heard is not None,
             "window": service.status()["window"],

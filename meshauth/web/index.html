@@ -101,8 +101,10 @@
       <form id="claim">
         <label for="pk">Repeaterens public key <small>(64 tegn – findes i appen under nodens info)</small></label>
         <input id="pk" class="mono" autocomplete="off" spellcheck="false" required placeholder="1f2e3d4c…">
-        <label for="nm">Dit navn eller kaldesignal <small>(valgfrit, vises på listen)</small></label>
-        <input id="nm" maxlength="40" autocomplete="nickname">
+        <label for="nm">Dit navn <small>(vises på listen)</small></label>
+        <input id="nm" maxlength="40" autocomplete="name" required>
+        <label for="cid">Dit companion ID <small>(valgfrit – din companions public key, eller de første 8 tegn af den)</small></label>
+        <input id="cid" class="mono" autocomplete="off" spellcheck="false" placeholder="a1b2c3d4…">
         <button id="go" type="submit">Lav kode</button>
         <div id="claimError" class="error" hidden></div>
       </form>
@@ -114,7 +116,8 @@
       <ol>
         <li>Lav en kode her.</li>
         <li>Log ind som admin på repeateren (appen eller seriel konsol) og skriv koden ind i owner info:
-          <br><span class="cmd">set owner.info Dit navn ABCDE</span></li>
+          <br><span class="cmd">set owner.info Dit navn ABCDE</span>
+          <br><span class="muted">Andet i owner info, fx placering eller højde, må gerne blive stående.</span></li>
         <li>Om natten (<span id="win">02:00-05:00</span>) spørger MeshAuth repeateren om dens owner info.
             Står koden der, er du verificeret.</li>
         <li>Når du er verificeret, må du gerne fjerne koden igen.</li>
@@ -203,7 +206,7 @@ function renderNodes() {
   const q = $("search").value.trim().toLowerCase();
   const rows = nodes.filter((n) =>
     (filter === "all" || (filter === "verified") === n.verified) &&
-    (!q || [n.name, n.claimed_by, n.public_key].some((x) => (x || "").toLowerCase().includes(q))));
+    (!q || [n.name, n.claimed_by, n.claimed_id, n.public_key].some((x) => (x || "").toLowerCase().includes(q))));
   if (!rows.length) {
     $("nodes").replaceChildren(el("tr", {}, el("td", { colspan: "5", class: "empty", text: nodes.length ? "Ingen noder matcher" : "Ingen noder endnu" })));
     return;
@@ -221,7 +224,8 @@ function renderNodes() {
     return el("tr", {},
       el("td", { "data-label": "Node" }, n.name || el("span", { class: "muted", text: "(navn ukendt)" }),
         el("span", { class: "sub key", title: n.public_key, text: n.public_key.slice(0, 16) + "…" })),
-      el("td", { "data-label": "Ejer", text: n.claimed_by || "–" }),
+      el("td", { "data-label": "Ejer" }, n.claimed_by || "–",
+        n.claimed_id ? el("span", { class: "muted mono", text: ` ${n.claimed_id}` }) : ""),
       status, route,
       el("td", { "data-label": "Sidst tjekket", text: when(n.last_checked) }));
   }));
@@ -247,7 +251,7 @@ $("claim").addEventListener("submit", async (ev) => {
   try {
     const r = await fetch("api/claim", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ public_key: $("pk").value, name: $("nm").value }),
+      body: JSON.stringify({ public_key: $("pk").value, name: $("nm").value, companion_id: $("cid").value }),
     });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || "Noget gik galt");
@@ -257,9 +261,10 @@ $("claim").addEventListener("submit", async (ev) => {
       el("div", { class: "code", text: d.code }),
       el("div", {}, "Skriv på repeaterens konsol:"),
       el("div", { style: "margin:6px 0 10px" }, el("span", { class: "cmd", text: `set owner.info ${$("nm").value.trim() || "Dit navn"} ${d.code}` })),
-      el("div", { class: "muted", text: `Koden skal stå som et ord for sig selv. Den tjekkes i nat mellem ${d.window}.` }),
+      el("div", { class: "muted", text: "Resten af owner info (placering, højde osv.) er ligegyldig – koden skal bare stå der som et ord for sig selv." }),
     );
-    if (d.replaced) box.append(el("p", { class: "error", text: "Der var allerede en kode til denne node – den gamle virker ikke længere." }));
+    if (d.verified) box.append(el("p", { text: "Noden er allerede verificeret med denne kode." }));
+    else box.append(el("p", { class: "muted", text: `${d.existing ? "Noden havde allerede denne kode – den gælder stadig. " : ""}Den tjekkes i nat mellem ${d.window}.` }));
     if (!d.route_known) box.append(el("p", { class: "muted", text: "MeshAuth har ikke hørt denne repeater endnu. Send en advert fra den, så ruten bliver kendt inden natten." }));
     box.hidden = false;
     refresh();

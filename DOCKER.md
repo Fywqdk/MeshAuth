@@ -86,7 +86,7 @@ Uden for tidsvinduet sender tjenesten intet. Den lytter kun efter adverts og gem
 
 Åbn `http://<maskinens IP>:8080/` i en browser. Her kan du:
 
-- lave koder til repeatere,
+- lave koder til repeatere (man skriver sit navn og evt. sit companion ID; en nodes kode ændres aldrig, så spørger man igen, får man den samme),
 - se alle noder med status og kendt rute,
 - følge tjenestens log live.
 
