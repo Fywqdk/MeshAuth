@@ -132,3 +132,7 @@ pip install pytest && python -m pytest
 - Multi-hop routes rest on the firmware's path encoding (checked against MeshCore source as of Nov 2026, incl. 2- and 3-byte path hashes). Verified on air on a 2-hop route; longer routes and 2-/3-byte hashes are not tested on air yet.
 - Repeaters rate-limit anonymous requests. That is one more reason the service asks each node at most a few times a night.
 - If a repeater's route changes between its last advert and the night, the request fails and is tried again the next night.
+
+## License
+
+[MIT](LICENSE)
