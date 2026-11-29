@@ -1,0 +1,8 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+admins.csv
+*.lock
+path_cache.json
+.*.tmp

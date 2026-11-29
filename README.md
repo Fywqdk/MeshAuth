@@ -1,0 +1,92 @@
+# MeshAuth – verify MeshCore repeater owners
+
+Proves that someone controls a MeshCore repeater. A person gets a unique code (e.g. from a website), puts it in their repeater's *owner info*, and this service asks the repeater for its owner info at night. If the code is there, the row is marked `verified=true`.
+
+```
+admins.csv ──► for each pending row: owner request (direct route) ──► repeater
+     ▲                                                                   │
+     └──── verified=true  ◄── code found in "<name>\n<owner info>" ◄─────┘
+```
+
+## How it works (and why)
+
+- **Only repeaters answer.** The owner request (anonymous request type `0x02`) is handled by the repeater firmware only, not by room servers or companions.
+- **The request must arrive direct, not flooded.** The firmware drops a flooded owner request without a word. So the service needs a route (the chain of repeaters) to each node.
+- **Routes come from adverts.** Every repeater floods an advert now and then. Each repeater it passes adds its hash to the packet's path, so the advert tells us the route back. The service listens to the companion's RX log all day and saves the newest route per repeater in `path_cache.json`. It sends nothing while doing this.
+- **At night it asks.** Inside `CHECK_WINDOW` it goes through the pending rows one at a time, `REQUEST_SPACING_SECONDS` apart. Per node it tries, in order: the route from its own advert log, the companion's own table of recently heard adverts, a path already stored on the contact, and zero hop (direct neighbour). It stops at the first answer, after at most `MAX_ATTEMPTS_PER_NODE` requests.
+- **The answer cannot be faked.** The reply is encrypted with the shared secret of the repeater's key and the companion's key, so only the real repeater can produce one. The code is only checked against the public key on its own row, so copying someone's code onto another node gets you nothing.
+- **The companion is left as it was.** If the repeater is not a contact, a temporary contact is added and then removed (`REMOVE_ADDED_CONTACTS`). If it is a contact, its stored path is put back afterwards.
+
+## The CSV
+
+```csv
+public_key,admin_code,verified
+1f2e3d4c…(64 hex),MA-7K3Q-9XPV,false
+```
+
+| column | who writes it | meaning |
+|---|---|---|
+| `public_key` | website | the repeater's full public key (64 hex characters) |
+| `admin_code` | website | the code the owner puts in owner info |
+| `verified` | service | `true` once the code has been seen. Never set back to `false`, so the owner may remove the code afterwards. |
+| `node_name` | service | the name the repeater reported |
+| `last_checked` | service | time of the last attempt |
+| `last_result` | service | `verified`, `code_missing` (answered, but the code isn't there), `no_answer` or `error: …` |
+| `verified_at` | service | when the code was first seen |
+
+Any other columns (e-mail, user ID, …) are kept as they are. Comma, semicolon and tab are all accepted as separators. The code is matched case-insensitively and spaces are ignored. Owner info holds at most 119 characters, so keep codes short but not guessable (at least 8 random characters, e.g. `MA-7K3Q-9XPV`).
+
+The file is written atomically and re-read before each update, under an `flock` on `admins.csv.lock`. If the website writes to the same file, it should take the same lock. If the site grows, swap `registry.py` for a database. The rest of the service only uses `load()` and `update()`.
+
+## For the node owner
+
+Log in to the repeater as admin (app or serial console) and run:
+
+```
+set owner.info <your text> MA-7K3Q-9XPV
+```
+
+## Setup
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env              # set MESH_HOST (or MESH_CONNECTION=serial)
+cp admins.example.csv admins.csv
+```
+
+**Use a separate companion node.** A companion over TCP usually accepts one client at a time, so this service cannot share a node with MeshDisc or the phone app.
+
+## Commands
+
+```bash
+python -m meshauth run              # the service: listen all day, check inside CHECK_WINDOW
+python -m meshauth check-now        # check all pending rows now, then exit
+python -m meshauth ask <public_key> # print one repeater's owner info (CSV untouched)
+python -m meshauth listen 60        # learn routes from adverts for 60 minutes
+python -m meshauth paths            # show which rows have a known route
+```
+
+On a fresh install the service knows no routes yet. Let it run at least a day before the first night, or run `listen` for a while. Repeaters often advertise only every few hours.
+
+### As a systemd service
+
+```bash
+sudo useradd --system --home-dir /opt/meshauth --shell /usr/sbin/nologin meshauth
+# copy the project to /opt/meshauth, create .venv there, fill in .env, chown -R meshauth: /opt/meshauth
+sudo install -m 644 deploy/meshauth.service /etc/systemd/system/
+sudo systemctl enable --now meshauth
+journalctl -u meshauth -f
+```
+
+## Tests
+
+```bash
+pip install pytest && python -m pytest
+```
+
+## Limits
+
+- Multi-hop routes rest on the firmware's path encoding (verified against MeshCore source as of Nov 2026, incl. 2- and 3-byte path hashes) but have not been tested on air yet.
+- Repeaters rate-limit anonymous requests. That is one more reason the service asks each node at most a few times a night.
+- If a repeater's route changes between its last advert and the night, the request fails and is tried again the next night.

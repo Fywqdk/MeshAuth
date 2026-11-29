@@ -1,0 +1,15 @@
+[Unit]
+Description=MeshAuth - verify MeshCore repeater owners via owner info
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=meshauth
+WorkingDirectory=/opt/meshauth
+ExecStart=/opt/meshauth/.venv/bin/python -m meshauth run
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

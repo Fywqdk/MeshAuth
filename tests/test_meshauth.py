@@ -1,0 +1,261 @@
+import asyncio
+import struct
+import time
+from types import SimpleNamespace
+
+import pytest
+from meshcore import EventType
+
+from meshauth.config import Config
+from meshauth.paths import PathCache, parse_flood_advert
+from meshauth.radio import OwnerReply, Radio, RadioError, parse_owner_reply, reverse_route
+from meshauth.registry import Registry
+from meshauth.service import in_window, window_started_on
+from meshauth.verifier import code_matches, run_cycle
+
+KEY_A = "aa" * 32
+KEY_B = "bb" * 32
+KEY_C = "cc" * 32
+
+
+def advert(key: str, hops: list[bytes], node_type=2, route=1) -> bytes:
+    hash_size = len(hops[0]) if hops else 1
+    header = (0x04 << 2) | route
+    pre = bytes([header]) + (b"\0\0\0\0" if route == 0 else b"")
+    path = bytes([len(hops) | ((hash_size - 1) << 6)]) + b"".join(hops)
+    payload = bytes.fromhex(key) + struct.pack("<I", 1) + b"\x11" * 64 + bytes([0x80 | node_type]) + b"name"
+    return pre + path + payload
+
+
+# -- parsing ---------------------------------------------------------------
+
+def test_parse_flood_advert_one_byte_hashes():
+    assert parse_flood_advert(advert(KEY_A, [b"\x01", b"\x02"])) == (KEY_A, ["01", "02"], 1)
+
+
+def test_parse_flood_advert_two_byte_hashes_and_transport():
+    assert parse_flood_advert(advert(KEY_A, [b"\x01\x0a", b"\x02\x0b"], route=0)) == (KEY_A, ["010a", "020b"], 2)
+
+
+def test_parse_ignores_companions_and_direct_packets():
+    assert parse_flood_advert(advert(KEY_A, [b"\x01"], node_type=1)) is None
+    assert parse_flood_advert(advert(KEY_A, [b"\x01"], route=2)) is None
+    assert parse_flood_advert(b"\x11") is None
+
+
+def test_route_is_reversed_by_hop():
+    cache = PathCache("/nonexistent/x.json")
+    cache.observe(advert(KEY_A, [b"\x01\x0a", b"\x02\x0b", b"\x03\x0c"]))
+    assert cache.get(KEY_A, 14).route_to_node() == ("030c020b010a", 1)
+    assert reverse_route("010a020b", 1) == ("020b010a", 1)
+    assert reverse_route("", 0) == ("", 0)
+
+
+def test_shortest_route_kept_within_a_burst():
+    cache = PathCache("/nonexistent/x.json")
+    cache.observe(advert(KEY_A, [b"\x01", b"\x02"]))
+    cache.observe(advert(KEY_A, [b"\x01", b"\x02", b"\x03"]))
+    assert cache.get(KEY_A, 14).hops == ["01", "02"]
+    cache.observe(advert(KEY_A, [b"\x05"]))
+    assert cache.get(KEY_A, 14).hops == ["05"]
+
+
+def test_old_routes_not_used(tmp_path):
+    cache = PathCache(tmp_path / "p.json")
+    cache.observe(advert(KEY_A, []))
+    cache.paths[KEY_A].heard_at = time.time() - 20 * 86400
+    assert cache.get(KEY_A, 14) is None
+    cache.prune(14)
+    cache.save()
+    assert PathCache(tmp_path / "p.json").paths == {}
+
+
+def test_parse_owner_reply():
+    data = b"\x01\x02\x03\x04" + b"Repeater Aarhus\nMorten - MA-7K3Q-9XPV" + b"\0"
+    assert parse_owner_reply(data) == OwnerReply("Repeater Aarhus", "Morten - MA-7K3Q-9XPV")
+    assert parse_owner_reply(b"\0\0\0\0OnlyName") == OwnerReply("OnlyName", "")
+
+
+def test_code_matching():
+    assert code_matches("MA-7K3Q-9XPV", "kontakt: morten  ma-7k3q-9xpv")
+    assert code_matches("MA-7K3Q-9XPV", "MA-7K3Q- 9XPV")
+    assert not code_matches("MA-7K3Q-9XPV", "MA-7K3Q")
+    assert not code_matches("", "anything")
+
+
+# -- CSV -------------------------------------------------------------------
+
+def test_registry_keeps_extra_columns_and_rows_added_meanwhile(tmp_path):
+    p = tmp_path / "admins.csv"
+    p.write_text(f"email;public_key;admin_code;verified\na@x.dk;{KEY_A.upper()};CODE-AAAA;nej\n")
+    reg = Registry(p)
+    entries, warnings = reg.load()
+    assert [(e.public_key, e.admin_code, e.verified) for e in entries] == [(KEY_A, "CODE-AAAA", False)]
+    assert warnings == []
+    # The website adds a row while a check runs
+    with open(p, "a") as f:
+        f.write(f"b@x.dk;{KEY_B};CODE-BBBB;false\n")
+    reg.update(KEY_A, verified=True, last_result="verified")
+    text = p.read_text()
+    assert text.splitlines()[0] == "email;public_key;admin_code;verified;node_name;last_checked;last_result;verified_at"
+    entries, _ = reg.load()
+    assert [(e.public_key, e.verified) for e in entries] == [(KEY_A, True), (KEY_B, False)]
+    assert "a@x.dk" in text
+
+
+def test_registry_warns_on_bad_rows(tmp_path):
+    p = tmp_path / "admins.csv"
+    p.write_text(f"public_key,admin_code,verified\nabc,X,false\n{KEY_A},,false\n{KEY_B},C1,false\n{KEY_B},C2,true\n")
+    entries, warnings = Registry(p).load()
+    assert [e.public_key for e in entries] == [KEY_B]
+    assert len(warnings) == 3
+
+
+# -- check cycle -----------------------------------------------------------
+
+class FakeRadio:
+    def __init__(self, answers):
+        self.answers = answers  # key -> {route: OwnerReply | None | Exception}
+        self.asked = []
+
+    async def firmware_advert_route(self, key):
+        return None
+
+    def contact_route(self, key):
+        return None
+
+    async def ask_owner(self, key, route):
+        self.asked.append((key, route))
+        a = self.answers.get(key, {}).get(route)
+        if isinstance(a, Exception):
+            raise a
+        return a
+
+
+def cfg(**kw):
+    c = Config()
+    c.request_spacing_seconds = 0
+    c.max_attempts_per_node = 3
+    c.recheck_verified = False
+    for k, v in kw.items():
+        setattr(c, k, v)
+    return c
+
+
+def test_cycle_verifies_and_falls_back_to_zero_hop(tmp_path):
+    p = tmp_path / "admins.csv"
+    p.write_text(
+        "public_key,admin_code,verified\n"
+        f"{KEY_A},CODE-AAAA,false\n{KEY_B},CODE-BBBB,false\n{KEY_C},CODE-CCCC,true\n"
+    )
+    cache = PathCache(tmp_path / "paths.json")
+    cache.observe(advert(KEY_A, [b"\x01", b"\x02"]))
+    cache.observe(advert(KEY_B, [b"\x07"]))
+    radio = FakeRadio({
+        KEY_A: {("0201", 0): None, ("", 0): OwnerReply("Rep A", "owner code-aaaa")},
+        KEY_B: {("07", 0): OwnerReply("Rep B", "just a name")},
+    })
+    counts = asyncio.run(run_cycle(cfg(), radio, Registry(p), cache))
+
+    assert counts == {"verified": 1, "code_missing": 1}
+    assert radio.asked == [(KEY_A, ("0201", 0)), (KEY_A, ("", 0)), (KEY_B, ("07", 0))]  # C is already verified
+    rows = {e.public_key: e for e in Registry(p).load()[0]}
+    assert rows[KEY_A].verified and not rows[KEY_B].verified
+    text = p.read_text()
+    assert "Rep A" in text and "code_missing" in text
+
+
+def test_cycle_no_answer_and_errors(tmp_path):
+    p = tmp_path / "admins.csv"
+    p.write_text(f"public_key,admin_code,verified\n{KEY_A},CODE-AAAA,false\n{KEY_B},CODE-BBBB,false\n")
+    radio = FakeRadio({KEY_B: {("", 0): RadioError("boom")}})
+    counts = asyncio.run(run_cycle(cfg(), radio, Registry(p), PathCache(tmp_path / "x.json")))
+    assert counts == {"no_answer": 1, "error: boom": 1}
+
+
+def test_cycle_stops_when_window_closes(tmp_path):
+    p = tmp_path / "admins.csv"
+    p.write_text(f"public_key,admin_code,verified\n{KEY_A},CODE-AAAA,false\n{KEY_B},CODE-BBBB,false\n")
+    radio = FakeRadio({})
+    calls = iter([False, True])
+    asyncio.run(run_cycle(cfg(), radio, Registry(p), PathCache(tmp_path / "x.json"), should_stop=lambda: next(calls)))
+    assert len(radio.asked) == 1
+
+
+# -- the radio's contact juggling --------------------------------------------
+
+class FakeCommands:
+    def __init__(self, mc, reply: bytes | None, sent_type=0):
+        self.mc, self.reply, self.sent_type = mc, reply, sent_type
+        self.log = []
+
+    async def add_contact(self, c):
+        self.log.append(("add", c["public_key"], c["out_path_len"]))
+        return SimpleNamespace(type=EventType.OK, payload={})
+
+    async def change_contact_path(self, c, path, path_hash_mode=None):
+        self.log.append(("path", path, path_hash_mode))
+        c.update(out_path=path, out_path_len=len(path) // (2 * (path_hash_mode + 1)), out_path_hash_mode=path_hash_mode)
+        return SimpleNamespace(type=EventType.OK, payload={})
+
+    async def req_owner_async(self, c):
+        self.log.append(("req", c["out_path"]))
+        return SimpleNamespace(type=EventType.MSG_SENT, payload={"type": self.sent_type, "expected_ack": b"\x01\x02\x03\x04", "suggested_timeout": 800})
+
+    async def remove_contact(self, key):
+        self.log.append(("remove", key))
+
+    async def reset_path(self, key):
+        self.log.append(("reset", key))
+
+
+class FakeMC:
+    def __init__(self, contacts, reply, sent_type=0):
+        self.contacts = contacts
+        self.commands = FakeCommands(self, reply, sent_type)
+
+    async def wait_for_event(self, ev_type, attribute_filters=None, timeout=None):
+        assert attribute_filters == {"tag": "01020304"}
+        if self.commands.reply is None:
+            return None
+        return SimpleNamespace(payload={"data": self.commands.reply.hex()})
+
+
+def radio_with(mc, remove=True):
+    r = Radio(cfg(remove_added_contacts=remove, min_reply_timeout_seconds=0))
+    r.mc = mc
+    return r
+
+
+def test_ask_owner_adds_and_removes_temporary_contact():
+    mc = FakeMC({}, b"\0\0\0\0Rep\nowner")
+    reply = asyncio.run(radio_with(mc).ask_owner(KEY_A, ("0201", 0)))
+    assert reply == OwnerReply("Rep", "owner")
+    assert mc.commands.log == [("add", KEY_A, -1), ("path", "0201", 0), ("req", "0201"), ("remove", KEY_A)]
+    assert mc.contacts == {}
+
+
+def test_ask_owner_restores_existing_contact_path():
+    contact = {"public_key": KEY_A, "out_path": "09", "out_path_len": 1, "out_path_hash_mode": 0}
+    mc = FakeMC({KEY_A: contact}, None)
+    assert asyncio.run(radio_with(mc).ask_owner(KEY_A, ("", 0))) is None
+    assert mc.commands.log == [("path", "", 0), ("req", ""), ("path", "09", 0)]
+
+
+def test_ask_owner_resets_flood_contact_and_refuses_flood_send():
+    contact = {"public_key": KEY_A, "out_path": "", "out_path_len": -1, "out_path_hash_mode": -1}
+    mc = FakeMC({KEY_A: contact}, None, sent_type=1)
+    with pytest.raises(RadioError):
+        asyncio.run(radio_with(mc).ask_owner(KEY_A, ("", 0)))
+    assert mc.commands.log[-1] == ("reset", KEY_A)
+    assert contact["out_path_len"] == -1
+
+
+# -- schedule ---------------------------------------------------------------
+
+def test_window_across_midnight():
+    from datetime import datetime, time as t
+    s, e = t(23, 0), t(4, 0)
+    assert in_window(t(23, 30), s, e) and in_window(t(1, 0), s, e) and not in_window(t(12, 0), s, e)
+    assert window_started_on(datetime(2026, 1, 2, 1, 0), s, e).day == 1
+    assert window_started_on(datetime(2026, 1, 2, 23, 30), s, e).day == 2

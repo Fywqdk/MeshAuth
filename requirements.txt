@@ -1,0 +1,2 @@
+meshcore>=2.3.17
+python-dotenv>=1.0
