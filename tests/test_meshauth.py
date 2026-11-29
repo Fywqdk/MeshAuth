@@ -1,3 +1,5 @@
+import json
+import logging
 import asyncio
 import struct
 import time
@@ -410,3 +412,92 @@ def test_nightly_cycle_marks_window_done_but_manual_does_not(tmp_path):
         assert "tonight's check done" in svc.status_text()
 
     asyncio.run(go())
+
+
+# -- web interface ------------------------------------------------------------
+
+from aiohttp.test_utils import TestClient, TestServer
+
+from meshauth import web as webmod
+from meshauth.registry import CODE_ALPHABET, new_code
+
+
+def test_new_code_is_five_readable_chars():
+    for _ in range(200):
+        c = new_code()
+        assert len(c) == 5 and set(c) <= set(CODE_ALPHABET)
+    assert not set("01OIL") & set(CODE_ALPHABET)
+
+
+def with_client(svc, fn):
+    async def go():
+        async with TestClient(TestServer(webmod.make_app(svc))) as client:
+            return await fn(client)
+    return asyncio.run(go())
+
+
+def test_web_claim_new_existing_and_verified(tmp_path):
+    svc, c = make_service(tmp_path, {})
+    svc.cache.observe(advert(KEY_C, [b"\x01"]))
+
+    async def go(client):
+        r = await client.post("/api/claim", json={"public_key": " " + KEY_C.upper() + " ", "name": "=Morten OZ1ABC"})
+        d = await r.json()
+        assert r.status == 200 and len(d["code"]) == 5 and d["replaced"] is False
+        assert d["node_name"] == "Rep Aarhus" and d["route_known"] is True
+        first = d["code"]
+        text = (tmp_path / "admins.csv").read_text()
+        assert "Morten OZ1ABC" in text and "=Morten" not in text  # no spreadsheet formulas
+
+        r = await client.post("/api/claim", json={"public_key": KEY_C, "name": "Someone else"})
+        d = await r.json()
+        assert d["replaced"] is True and d["code"] != first
+
+        r = await client.post("/api/claim", json={"public_key": KEY_B})  # already verified
+        assert r.status == 409
+        r = await client.post("/api/claim", json={"public_key": "abc"})
+        assert r.status == 400
+        r = await client.post("/api/claim", data="not json")
+        assert r.status == 400
+        return d["code"]
+
+    code = with_client(svc, go)
+    rows = {e.public_key: e for e in Registry(c.admins_csv).load()[0]}
+    assert rows[KEY_C].admin_code == code and rows[KEY_C].verified is False
+    assert "Someone else" in (tmp_path / "admins.csv").read_text()  # the new code belongs to the new claimant
+    assert KEY_C in svc.known  # the service sees the new row at once
+
+
+def test_web_overview_has_no_codes(tmp_path):
+    svc, c = make_service(tmp_path, {})
+    svc.cache.observe(advert(KEY_A, [b"\x01", b"\x02"]))
+
+    async def go(client):
+        r = await client.get("/api/overview")
+        return await r.json(), await (await client.get("/")).text()
+
+    data, page = with_client(svc, go)
+    assert data["status"]["pending"] == 1 and data["status"]["verified"] == 1
+    assert [n["verified"] for n in data["nodes"]] == [True, False]  # verified first
+    a = next(n for n in data["nodes"] if n["public_key"] == KEY_A)
+    assert a["route"]["hops"] == 2 and a["name"] == "Rep Aarhus"
+    assert "CODE-AAAA" not in json.dumps(data)
+    assert "<title>MeshAuth</title>" in page
+
+
+def test_web_log_stream_sends_backlog_and_new_lines(tmp_path):
+    svc, c = make_service(tmp_path, {})
+
+    async def go(client):
+        logging.getLogger("meshauth.service").info("before the page opened")
+        resp = await client.get("/api/log")
+        first = await asyncio.wait_for(resp.content.readline(), 2)
+        await resp.content.readline()
+        logging.getLogger("meshauth.adverts").info("a new advert")
+        second = await asyncio.wait_for(resp.content.readline(), 2)
+        resp.close()
+        return first.decode(), second.decode()
+
+    first, second = with_client(svc, go)
+    assert first.startswith("data:") and "before the page opened" in first  # backlog
+    assert "a new advert" in second

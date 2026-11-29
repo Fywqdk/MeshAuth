@@ -14,7 +14,7 @@ import signal
 import time as _time
 from datetime import date, datetime, time, timedelta
 
-from . import control
+from . import control, web
 from .config import Config
 from .paths import PathCache, describe_advert
 from .radio import Radio, RadioError
@@ -79,26 +79,44 @@ class Service:
         status = ("verified" if entry.verified else "pending") if entry else None
         advert_log.log(logging.INFO if stored else logging.DEBUG, describe_advert(advert, stored, status))
 
-    def status_text(self) -> str:
+    def status(self) -> dict:
         start, end = self.cfg.check_window
-        pending = sum(1 for e in self.known.values() if not e.verified)
-        routed = sum(1 for k in self.known if self.cache.get(k, self.cfg.path_max_age_days))
-        if not self.connected:
+        now = _time.time()
+        return {
+            "companion": self.companion or None,
+            "connected": self.connected,
+            "connected_minutes": round((now - self.connected_since) / 60) if self.connected and self.connected_since else None,
+            "uptime_hours": round((now - self.started) / 3600, 1),
+            "adverts_heard": self.adverts_heard,
+            "routes_known": len(self.cache.paths),
+            "rows": len(self.known),
+            "rows_with_route": sum(1 for k in self.known if self.cache.get(k, self.cfg.path_max_age_days)),
+            "pending": sum(1 for e in self.known.values() if not e.verified),
+            "verified": sum(1 for e in self.known.values() if e.verified),
+            "window": f"{start:%H:%M}-{end:%H:%M}",
+            "in_window": in_window(datetime.now().time(), start, end),
+            "window_done": self.done_for == window_started_on(datetime.now(), start, end),
+            "check": self.cycle_kind if self.cycle_running else None,
+        }
+
+    def status_text(self) -> str:
+        s = self.status()
+        if not s["connected"]:
             link = "NOT connected – retrying"
-        elif self.connected_since:
-            link = f"connected for {(_time.time() - self.connected_since) / 60:.0f} min"
+        elif s["connected_minutes"] is not None:
+            link = f"connected for {s['connected_minutes']} min"
         else:
             link = "connected"
         lines = [
-            f"companion:   {self.companion or '?'} – {link}",
-            f"uptime:      {(_time.time() - self.started) / 3600:.1f} h, {self.adverts_heard} repeater adverts heard",
-            f"routes:      {len(self.cache.paths)} repeaters known, {routed} of {len(self.known)} CSV rows have a route",
-            f"csv:         {len(self.known)} rows, {pending} pending",
-            f"window:      {start:%H:%M}-{end:%H:%M}, " + (
-                f"tonight's check done ({self.done_for})" if self.done_for == window_started_on(datetime.now(), start, end)
-                else "not run yet for this window"),
-            "check:       " + (f"{self.cycle_kind} check running" if self.cycle_running else "idle"),
+            f"companion:   {s['companion'] or '?'} – {link}",
+            f"uptime:      {s['uptime_hours']} h, {s['adverts_heard']} repeater adverts heard",
+            f"routes:      {s['routes_known']} repeaters known, {s['rows_with_route']} of {s['rows']} CSV rows have a route",
+            f"csv:         {s['rows']} rows, {s['pending']} pending",
+            f"window:      {s['window']}, " + ("tonight's check done" if s["window_done"] else "not run yet for this window"),
+            "check:       " + (f"{s['check']} check running" if s["check"] else "idle"),
         ]
+        if self.cfg.web_enabled:
+            lines.append(f"web:         http://<this machine>:{self.cfg.web_port}/")
         return "\n".join(lines)
 
     # -- checks --------------------------------------------------------------
@@ -156,6 +174,7 @@ class Service:
         self.reload_registry()
         start, end = self.cfg.check_window
         server = await control.serve(self)
+        web_runner = await web.start(self) if self.cfg.web_enabled else None
         log.info("Checks run between %s and %s; outside that the service only listens for adverts",
                  start.strftime("%H:%M"), end.strftime("%H:%M"))
         log.info("Commands: python -m meshauth status|ask|check-now|listen (socket %s)", self.cfg.control_socket)
@@ -164,6 +183,8 @@ class Service:
         finally:
             server.close()
             control.cleanup(self.cfg)
+            if web_runner:
+                await web_runner.cleanup()
 
     async def _radio_loop(self) -> None:
         start, end = self.cfg.check_window

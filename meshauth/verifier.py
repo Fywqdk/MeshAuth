@@ -33,9 +33,17 @@ def _normalise(text: str) -> str:
 
 
 def code_matches(code: str, owner_info: str) -> bool:
-    """True if *code* appears in the owner info (case and spaces ignored)."""
-    code = _normalise(code)
-    return bool(code) and code in _normalise(owner_info)
+    """True if *code* appears in the owner info as a word of its own.
+
+    Case is ignored, and so are spaces typed inside the code. The code must
+    not be glued to other letters or digits, so a short code like "ABCDE"
+    does not match by accident inside "XABCDEX".
+    """
+    chars = _normalise(code)
+    if not chars:
+        return False
+    pattern = r"(?<![0-9a-z])" + r"\s*".join(map(re.escape, chars)) + r"(?![0-9a-z])"
+    return re.search(pattern, owner_info.casefold()) is not None
 
 
 @dataclass
@@ -155,7 +163,7 @@ async def run_cycle(
             await asyncio.sleep(cfg.request_spacing_seconds)
         label = node_label(entry, cache)
         log.info("── [%d/%d] %s", i + 1, len(todo), label)
-        if len(_normalise(entry.admin_code)) < 6:
+        if len(_normalise(entry.admin_code)) < 4:
             log.warning("%s: admin_code %r is very short – it could match by accident", label, entry.admin_code)
         started = time.monotonic()
         async with lock:

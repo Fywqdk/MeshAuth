@@ -49,23 +49,29 @@ class _StreamHandler(logging.Handler):
             pass
 
 
-class _Attached:
-    """Attach a client's handler to a logger, making sure INFO gets through.
+def ensure_info_flows(logger: logging.Logger) -> None:
+    """Make INFO records from *logger* reach extra handlers (clients, web page).
 
-    LOG_LEVEL may be WARNING for the service's own output; a client asking
-    for a command still wants to see the progress. The service's own
-    stderr handler keeps filtering at LOG_LEVEL.
+    LOG_LEVEL may be WARNING for the service's own output; someone following
+    a command or the web page still wants to see progress. The stderr
+    handler keeps filtering at LOG_LEVEL.
     """
+    if logger.getEffectiveLevel() > logging.INFO:
+        root = logging.getLogger()
+        for h in root.handlers:
+            if h.level == logging.NOTSET:
+                h.setLevel(root.getEffectiveLevel())
+        logger.setLevel(logging.INFO)
+
+
+class _Attached:
+    """Attach a client's handler to a logger for the duration of a command."""
 
     def __init__(self, logger: logging.Logger, handler: logging.Handler):
         self.logger, self.handler = logger, handler
 
     def __enter__(self):
-        if self.logger.getEffectiveLevel() > logging.INFO:
-            self.logger.setLevel(logging.INFO)
-            for h in logging.getLogger().handlers:
-                if h.level == logging.NOTSET:
-                    h.setLevel(logging.getLogger().getEffectiveLevel())
+        ensure_info_flows(self.logger)
         self.logger.addHandler(self.handler)
         return self
 

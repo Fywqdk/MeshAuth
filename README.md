@@ -17,6 +17,16 @@ admins.csv ──► for each pending row: owner request (direct route) ──�
 - **The answer cannot be faked.** The reply is encrypted with the shared secret of the repeater's key and the companion's key, so only the real repeater can produce one. The code is only checked against the public key on its own row, so copying someone's code onto another node gets you nothing.
 - **The companion is left as it was.** If the repeater is not a contact, a temporary contact is added and then removed (`REMOVE_ADDED_CONTACTS`). If it is a contact, its stored path is put back afterwards.
 
+## Web interface
+
+The service serves a small page on `http://<host>:8080/` (`WEB_PORT`):
+
+- **Get a code:** paste the repeater's public key (and optionally a name or callsign) to get a 5-character code (letters and digits, without look-alikes like 0/O and 1/I/L), plus the exact `set owner.info …` command. One code per node: asking again for a pending node gives a new code and the old one stops working. A verified node can't get a new code.
+- **Nodes:** every row in the CSV with status, owner, last check and whether a route is known. Codes are never shown in the list.
+- **Live log:** the service's log, including adverts as they are heard.
+
+There is no login. Keep it on the LAN, or put it behind a reverse proxy with authentication before it faces the internet.
+
 ## The CSV
 
 ```csv
@@ -33,8 +43,9 @@ public_key,admin_code,verified
 | `last_checked` | service | time of the last attempt |
 | `last_result` | service | `verified`, `code_missing` (answered, but the code isn't there), `no_answer` or `error: …` |
 | `verified_at` | service | when the code was first seen |
+| `claimed_by`, `claimed_at` | web page | who asked for the current code, and when |
 
-Any other columns (e-mail, user ID, …) are kept as they are. Comma, semicolon and tab are all accepted as separators. The code is matched case-insensitively and spaces are ignored. Owner info holds at most 119 characters, so keep codes short but not guessable (at least 8 random characters, e.g. `MA-7K3Q-9XPV`).
+Any other columns (e-mail, user ID, …) are kept as they are. Comma, semicolon and tab are all accepted as separators. The code is matched case-insensitively, spaces inside it are ignored, and it must stand as a word of its own (not glued to other letters or digits), so a short code can't match by accident. Owner info holds at most 119 characters. The web page makes 5-character codes; that is plenty, since a code only proves something for the one node it belongs to.
 
 The file is written atomically and re-read before each update, under an `flock` on `admins.csv.lock`. If the website writes to the same file, it should take the same lock. If the site grows, swap `registry.py` for a database. The rest of the service only uses `load()` and `update()`.
 

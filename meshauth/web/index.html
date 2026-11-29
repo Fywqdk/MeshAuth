@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MeshAuth</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #1b1f24; --muted: #667085; --line: #e4e7ec;
+    --accent: #1f6feb; --accent-text: #ffffff;
+    --ok: #137333; --ok-bg: #e6f4ea; --warn: #8a5a00; --warn-bg: #fff4d6;
+    --bad: #b42318; --bad-bg: #fde8e7; --idle: #475467; --idle-bg: #eef0f3;
+    --code-bg: #0d1117; --code-text: #e6edf3;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1216; --card: #171b21; --text: #e6e9ee; --muted: #98a2b3; --line: #2a313b;
+      --accent: #4c8dff; --accent-text: #0b0d10;
+      --ok: #7ee2a0; --ok-bg: #12301f; --warn: #ffd27a; --warn-bg: #372a0c;
+      --bad: #ff9b93; --bad-bg: #3a1513; --idle: #c3cad5; --idle-bg: #252b34;
+      --code-bg: #0b0d10; --code-text: #e6edf3;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 20px 16px 48px; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 18px; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: -0.01em; }
+  h2 { font-size: 16px; margin: 0 0 12px; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+          font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .ok { color: var(--ok); background: var(--ok-bg); }
+  .warn { color: var(--warn); background: var(--warn-bg); }
+  .bad { color: var(--bad); background: var(--bad-bg); }
+  .idle { color: var(--idle); background: var(--idle-bg); }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .stat b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+  .stat span { color: var(--muted); font-size: 13px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px; margin-bottom: 16px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 820px) { .grid2 { grid-template-columns: 1fr; } }
+  label { display: block; font-weight: 600; font-size: 13px; margin: 10px 0 4px; }
+  label small { font-weight: 400; color: var(--muted); }
+  input { width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg);
+          color: var(--text); font: inherit; }
+  input.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+  input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  button { margin-top: 14px; padding: 9px 16px; border: 0; border-radius: 8px; background: var(--accent);
+           color: var(--accent-text); font: inherit; font-weight: 600; cursor: pointer; }
+  button:disabled { opacity: .6; cursor: default; }
+  .muted { color: var(--muted); }
+  .error { color: var(--bad); margin-top: 10px; }
+  .result { margin-top: 14px; padding: 14px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); }
+  .code { font: 700 34px/1.1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em; margin: 4px 0 10px; }
+  ol { margin: 8px 0 0; padding-left: 20px; }
+  ol li { margin: 4px 0; }
+  code, .cmd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+  .cmd { display: inline-block; background: var(--code-bg); color: var(--code-text); padding: 3px 8px; border-radius: 6px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .toolbar input { max-width: 260px; }
+  .tabs { display: flex; gap: 4px; }
+  .tabs button { margin: 0; background: var(--idle-bg); color: var(--text); font-weight: 500; padding: 6px 12px; }
+  .tabs button.on { background: var(--accent); color: var(--accent-text); }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted);
+       font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  td { padding: 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td .sub { display: block; color: var(--muted); font-size: 12px; }
+  .key { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  @media (max-width: 720px) {
+    thead { display: none; }
+    tr { display: block; padding: 10px 0; border-bottom: 1px solid var(--line); }
+    td { display: block; position: relative; border: 0; padding: 3px 0 3px 96px; min-width: 0; overflow-wrap: anywhere; }
+    td::before { content: attr(data-label); position: absolute; left: 0; top: 5px; color: var(--muted); font-size: 12px; }
+  }
+  details summary { cursor: pointer; font-weight: 600; }
+  #log { margin-top: 10px; height: 320px; overflow: auto; background: var(--code-bg); color: var(--code-text);
+         border-radius: 8px; padding: 10px 12px; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+         white-space: pre-wrap; word-break: break-word; }
+  #log .w { color: #ffb86b; } #log .a { color: #8bd5ff; } #log .v { color: #7ee2a0; }
+  .empty { text-align: center; color: var(--muted); padding: 24px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>MeshAuth</h1>
+    <span id="conn" class="pill idle">Henter status …</span>
+    <span id="check" class="muted"></span>
+  </header>
+
+  <section class="stats" id="stats"></section>
+
+  <div class="grid2">
+    <section class="card">
+      <h2>Få en kode til din repeater</h2>
+      <p class="muted" style="margin:0">Koden beviser, at du har admin-adgang til noden. Kun repeatere kan verificeres.</p>
+      <form id="claim">
+        <label for="pk">Repeaterens public key <small>(64 tegn – findes i appen under nodens info)</small></label>
+        <input id="pk" class="mono" autocomplete="off" spellcheck="false" required placeholder="1f2e3d4c…">
+        <label for="nm">Dit navn eller kaldesignal <small>(valgfrit, vises på listen)</small></label>
+        <input id="nm" maxlength="40" autocomplete="nickname">
+        <button id="go" type="submit">Lav kode</button>
+        <div id="claimError" class="error" hidden></div>
+      </form>
+      <div id="claimResult" class="result" hidden></div>
+    </section>
+
+    <section class="card">
+      <h2>Sådan foregår det</h2>
+      <ol>
+        <li>Lav en kode her.</li>
+        <li>Log ind som admin på repeateren (appen eller seriel konsol) og skriv koden ind i owner info:
+          <br><span class="cmd">set owner.info Dit navn ABCDE</span></li>
+        <li>Om natten (<span id="win">02:00-05:00</span>) spørger MeshAuth repeateren om dens owner info.
+            Står koden der, er du verificeret.</li>
+        <li>Når du er verificeret, må du gerne fjerne koden igen.</li>
+      </ol>
+      <p class="muted">MeshAuth skal have hørt en advert fra repeateren for at kende vejen til den.
+        Kolonnen <b>Rute</b> viser, om den er kendt. Er den ikke det, så send en advert fra repeateren
+        (<code>advert</code> i konsollen) eller vent, til den selv sender en.</p>
+    </section>
+  </div>
+
+  <section class="card">
+    <div class="toolbar">
+      <h2 style="margin:0">Noder</h2>
+      <div class="tabs" role="tablist">
+        <button type="button" data-f="all" class="on">Alle</button>
+        <button type="button" data-f="verified">Verificerede</button>
+        <button type="button" data-f="pending">Afventer</button>
+      </div>
+      <input id="search" type="search" placeholder="Søg navn, ejer eller nøgle">
+    </div>
+    <table>
+      <thead><tr><th>Node</th><th>Ejer</th><th>Status</th><th>Rute</th><th>Sidst tjekket</th></tr></thead>
+      <tbody id="nodes"><tr><td colspan="5" class="empty">Henter …</td></tr></tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <details id="logBox">
+      <summary>Live log</summary>
+      <div id="log"></div>
+    </details>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let nodes = [], filter = "all";
+
+const RESULT = {
+  verified: ["Verificeret", "ok"],
+  code_missing: ["Svarede – koden står ikke i owner info", "warn"],
+  no_answer: ["Intet svar", "bad"],
+  "": ["Ikke tjekket endnu", "idle"],
+};
+
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v; else if (k === "text") e.textContent = v; else e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+}
+
+function when(iso) {
+  if (!iso) return "–";
+  const d = new Date(iso);
+  if (isNaN(d)) return iso;
+  return d.toLocaleString("da-DK", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+function ago(min) {
+  if (min < 60) return `${min} min siden`;
+  if (min < 48 * 60) return `${Math.round(min / 60)} t siden`;
+  return `${Math.round(min / 1440)} dage siden`;
+}
+
+function renderStatus(s) {
+  const conn = $("conn");
+  conn.className = "pill " + (s.connected ? "ok" : "bad");
+  conn.textContent = s.connected ? `Forbundet til ${s.companion || "companion"}` : "Ikke forbundet til companion";
+  $("check").textContent = s.check
+    ? (s.check === "nightly" ? "Nattens tjek kører nu" : "Manuelt tjek kører nu")
+    : (s.window_done ? `Nattens tjek er kørt (${s.window})` : `Næste tjek: ${s.window}`);
+  $("win").textContent = s.window;
+  const stats = [
+    [s.verified, "verificerede noder"],
+    [s.pending, "afventer verifikation"],
+    [`${s.rows_with_route}/${s.rows}`, "har en kendt rute"],
+    [s.routes_known, "repeatere hørt i alt"],
+  ];
+  $("stats").replaceChildren(...stats.map(([v, t]) => el("div", { class: "stat" }, el("b", { text: String(v) }), el("span", { text: t }))));
+}
+
+function renderNodes() {
+  const q = $("search").value.trim().toLowerCase();
+  const rows = nodes.filter((n) =>
+    (filter === "all" || (filter === "verified") === n.verified) &&
+    (!q || [n.name, n.claimed_by, n.public_key].some((x) => (x || "").toLowerCase().includes(q))));
+  if (!rows.length) {
+    $("nodes").replaceChildren(el("tr", {}, el("td", { colspan: "5", class: "empty", text: nodes.length ? "Ingen noder matcher" : "Ingen noder endnu" })));
+    return;
+  }
+  $("nodes").replaceChildren(...rows.map((n) => {
+    const [text, cls] = n.verified ? RESULT.verified
+      : !n.last_result ? ["Afventer", "idle"]
+      : RESULT[n.last_result] || (n.last_result.startsWith("error") ? ["Fejl ved forespørgsel", "bad"] : [n.last_result, "idle"]);
+    const status = el("td", { "data-label": "Status" }, el("span", { class: "pill " + cls, text }));
+    if (n.verified && n.verified_at) status.append(el("span", { class: "sub", text: `siden ${when(n.verified_at)}` }));
+    else if (!n.verified && n.last_result) status.append(el("span", { class: "sub", text: "Prøver igen næste nat" }));
+    const route = n.route
+      ? el("td", { "data-label": "Rute" }, `${n.route.hops === 0 ? "Direkte nabo" : n.route.hops + " hop"}`, el("span", { class: "sub", text: `hørt ${ago(n.route.heard_minutes_ago)}` }))
+      : el("td", { "data-label": "Rute" }, el("span", { class: "pill idle", text: "Ukendt" }));
+    return el("tr", {},
+      el("td", { "data-label": "Node" }, n.name || el("span", { class: "muted", text: "(navn ukendt)" }),
+        el("span", { class: "sub key", title: n.public_key, text: n.public_key.slice(0, 16) + "…" })),
+      el("td", { "data-label": "Ejer", text: n.claimed_by || "–" }),
+      status, route,
+      el("td", { "data-label": "Sidst tjekket", text: when(n.last_checked) }));
+  }));
+}
+
+async function refresh() {
+  try {
+    const r = await fetch("api/overview");
+    const data = await r.json();
+    renderStatus(data.status);
+    nodes = data.nodes;
+    renderNodes();
+  } catch {
+    $("conn").className = "pill bad";
+    $("conn").textContent = "MeshAuth svarer ikke";
+  }
+}
+
+$("claim").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  $("go").disabled = true;
+  $("claimError").hidden = true;
+  try {
+    const r = await fetch("api/claim", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ public_key: $("pk").value, name: $("nm").value }),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || "Noget gik galt");
+    const box = $("claimResult");
+    box.replaceChildren(
+      el("div", { class: "muted", text: d.node_name ? `Din kode til ${d.node_name}:` : "Din kode:" }),
+      el("div", { class: "code", text: d.code }),
+      el("div", {}, "Skriv på repeaterens konsol:"),
+      el("div", { style: "margin:6px 0 10px" }, el("span", { class: "cmd", text: `set owner.info ${$("nm").value.trim() || "Dit navn"} ${d.code}` })),
+      el("div", { class: "muted", text: `Koden skal stå som et ord for sig selv. Den tjekkes i nat mellem ${d.window}.` }),
+    );
+    if (d.replaced) box.append(el("p", { class: "error", text: "Der var allerede en kode til denne node – den gamle virker ikke længere." }));
+    if (!d.route_known) box.append(el("p", { class: "muted", text: "MeshAuth har ikke hørt denne repeater endnu. Send en advert fra den, så ruten bliver kendt inden natten." }));
+    box.hidden = false;
+    refresh();
+  } catch (e) {
+    $("claimError").textContent = e.message;
+    $("claimError").hidden = false;
+  } finally {
+    $("go").disabled = false;
+  }
+});
+
+document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => {
+  document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("on", x === b));
+  filter = b.dataset.f;
+  renderNodes();
+}));
+$("search").addEventListener("input", renderNodes);
+
+// Live log, connected while the section is open
+let source = null;
+$("logBox").addEventListener("toggle", () => {
+  if ($("logBox").open && !source) {
+    const log = $("log");
+    source = new EventSource("api/log");
+    source.onmessage = (ev) => {
+      const line = JSON.parse(ev.data);
+      const stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 20;
+      const cls = /WARNING|ERROR/.test(line) ? "w" : line.includes("meshauth.adverts") ? "a" : /verified|✔/.test(line) ? "v" : "";
+      log.append(el("div", { class: cls, text: line }));
+      while (log.childElementCount > 500) log.firstChild.remove();
+      if (stick) log.scrollTop = log.scrollHeight;
+    };
+  } else if (!$("logBox").open && source) {
+    source.close(); source = null;
+  }
+});
+
+refresh();
+setInterval(refresh, 10000);
+</script>
+</body>
+</html>

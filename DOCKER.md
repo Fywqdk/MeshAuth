@@ -82,6 +82,16 @@ INFO meshauth.service: Connected to companion 'MeshAuth'
 
 Uden for tidsvinduet sender tjenesten intet. Den lytter kun efter adverts og gemmer ruter i `data/path_cache.json`.
 
+## 5b. Webinterfacet
+
+Åbn `http://<maskinens IP>:8080/` i en browser. Her kan du:
+
+- lave koder til repeatere,
+- se alle noder med status og kendt rute,
+- følge tjenestens log live.
+
+Porten ændres med `WEB_PORT` i `.env`. Der er **ingen login**, så siden skal kun kunne nås fra dit eget netværk.
+
 ## 6. Kør kommandoerne manuelt
 
 Tjenesten skal **ikke** stoppes. Kommandoerne sendes til den kørende tjeneste via `data/meshauth.sock`, og den udfører dem på sin egen forbindelse, mens den lytter videre. Dens log vises i din terminal, mens kommandoen kører.
@@ -122,6 +132,7 @@ docker compose up -d --build
 | `Retrying in …s` igen og igen | Noden er ikke tilgængelig. Tjek med `nc -vz` fra trin 0. |
 | `Permission denied: '/data/…'` | `data/` ejes af en anden bruger. Kør `sudo chown -R $(id -u):$(id -g) data` eller sæt `UID`/`GID` (trin 4). |
 | Tjekket starter på et forkert tidspunkt | Forkert `TZ`. Sæt `TZ=…` i miljøet eller i `docker-compose.yml`. |
+| Siden kan ikke åbnes | Tjek `docker compose ps` (porten skal stå som `0.0.0.0:8080->8080`) og din firewall. |
 | Mange `no_answer` | Ingen rute kendt endnu (se `paths`), repeateren er på gammel firmware, eller ruten har ændret sig. Lad tjenesten lytte et døgn. |
 
 ## Senere: Proxmox LXC

@@ -26,6 +26,7 @@ import csv
 import fcntl
 import os
 import re
+import secrets
 import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -33,7 +34,25 @@ from pathlib import Path
 
 REQUIRED = ("public_key", "admin_code", "verified")
 MANAGED = ("node_name", "last_checked", "last_result", "verified_at")
+CLAIM_COLUMNS = ("claimed_by", "claimed_at")
 PUBKEY_RE = re.compile(r"^[0-9a-f]{64}$")
+
+# No 0/O, 1/I/L – easy to read off a screen and type into a node's CLI.
+CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+CODE_LENGTH = 5
+
+
+def new_code(taken: set[str] = frozenset()) -> str:
+    while True:
+        code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
+        if code not in taken:
+            return code
+
+
+def clean_text(value: str, max_len: int = 40) -> str:
+    """One line of user text, safe to put in a CSV that may be opened in a spreadsheet."""
+    value = " ".join(value.split())[:max_len]
+    return value.lstrip("=+-@\t")
 
 
 def parse_bool(value: str | None) -> bool:
@@ -54,6 +73,10 @@ class Entry:
 
 
 class RegistryError(Exception):
+    pass
+
+
+class AlreadyVerified(RegistryError):
     pass
 
 
@@ -128,6 +151,36 @@ class Registry:
             seen.add(key)
             entries.append(Entry(key, code, parse_bool(r.get("verified")), i, r.get("node_name", "")))
         return entries, warnings
+
+    def rows(self) -> list[dict[str, str]]:
+        """All rows as dicts (for display)."""
+        with self._locked():
+            return self._read()[1]
+
+    def claim(self, public_key: str, claimed_by: str, now: str) -> tuple[str, bool]:
+        """Give *public_key* a fresh code. Returns (code, replaced_an_old_code).
+
+        One row per node. A pending row gets a new code (the old one stops
+        working); a verified row is left alone.
+        """
+        with self._locked():
+            fields, rows = self._read()
+            fields += [c for c in MANAGED + CLAIM_COLUMNS if c not in fields]
+            code = new_code({r.get("admin_code", "").upper() for r in rows})
+            values = {"admin_code": code, "claimed_by": claimed_by, "claimed_at": now,
+                      "last_result": "", "last_checked": ""}
+            for r in rows:
+                if r.get("public_key", "").lower() == public_key:
+                    if parse_bool(r.get("verified")):
+                        raise AlreadyVerified(public_key)
+                    r.update(values)
+                    replaced = True
+                    break
+            else:
+                rows.append({"public_key": public_key, "verified": "false", **values})
+                replaced = False
+            self._write(fields, rows)
+        return code, replaced
 
     def update(self, public_key: str, **values: str | bool) -> None:
         """Set columns on the row for *public_key*, re-reading the file first."""

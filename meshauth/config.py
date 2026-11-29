@@ -68,6 +68,11 @@ class Config:
     # Remove contacts the service had to add to the companion node, once checked
     remove_added_contacts: bool = field(default_factory=lambda: _bool("REMOVE_ADDED_CONTACTS", True))
 
+    # Web interface (node list, code generator, live status). No login – keep it on the LAN.
+    web_enabled: bool = field(default_factory=lambda: _bool("WEB_ENABLED", True))
+    web_host: str = field(default_factory=lambda: os.getenv("WEB_HOST", "0.0.0.0"))
+    web_port: int = field(default_factory=lambda: _int("WEB_PORT", 8080))
+
     log_level: str = field(default_factory=lambda: os.getenv("LOG_LEVEL", "INFO"))
 
     def __post_init__(self) -> None:
