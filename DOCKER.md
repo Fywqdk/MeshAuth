@@ -1,0 +1,128 @@
+# MeshAuth i Docker – trin for trin
+
+Guiden kører MeshAuth som en Docker Compose-tjeneste på en Linux-maskine, der kan nå companion-noden over netværket (eller USB).
+
+```
+[companion-node] ──TCP :5000──► [meshauth-container] ──► ./data/admins.csv
+                                                        └► ./data/path_cache.json
+```
+
+## 0. Forudsætninger
+
+- Docker og Docker Compose v2 (`docker compose version` skal svare).
+- En **companion-node, som ingen andre bruger samtidig**. En companion tager typisk kun én TCP-klient ad gangen, så MeshDisc, telefon-appen eller en anden MeshAuth-proces må ikke være forbundet til den samme node.
+- Maskinens tidszone er ligegyldig. Containeren bruger `TZ` (standard `Europe/Copenhagen`), og det er den tid, `CHECK_WINDOW` følger.
+
+Tjek, at noden kan nås fra maskinen:
+
+```bash
+nc -vz 192.168.1.60 5000
+```
+
+## 1. Hent projektet
+
+Har du allerede mappen, så gå ind i den:
+
+```bash
+cd "/home/morten/Dokumenter/Claude projekter/MeshAuth"
+```
+
+## 2. Konfigurér `.env`
+
+```bash
+cp -n .env.example .env
+nano .env
+```
+
+Det vigtigste:
+
+| Nøgle | Sæt til |
+|---|---|
+| `MESH_CONNECTION` | `tcp` (eller `serial`, se trin 7) |
+| `MESH_HOST` / `MESH_PORT` | nodens IP og port, typisk `5000` |
+| `CHECK_WINDOW` | hvornår der må spørges, fx `02:00-05:00` |
+| `NODE_TIMEOUT_SECONDS` | hvor længe der højst bruges på én node (standard 120) |
+
+`ADMINS_CSV` og `PATH_CACHE` behøver du ikke røre. I containeren peger de altid på `/data`, som er mappen `./data` her.
+
+## 3. Læg admin-listen i `data/`
+
+```bash
+mkdir -p data
+[ -f data/admins.csv ] || cp admins.example.csv data/admins.csv
+```
+
+Filen skal mindst have kolonnerne `public_key,admin_code,verified`. Den, der skriver filen (fx websitet), skal have skriveadgang til `data/`.
+
+## 4. Byg og start
+
+```bash
+docker compose up -d --build
+```
+
+Containeren kører som din egen bruger (UID/GID 1000 som standard), så filerne i `data/` forbliver dine. Bruger du en anden UID:
+
+```bash
+UID=$(id -u) GID=$(id -g) docker compose up -d --build
+```
+
+## 5. Tjek at den kører
+
+```bash
+docker compose ps
+docker compose logs -f
+```
+
+Du skal se noget i stil med:
+
+```
+INFO meshauth.service: Checks run between 02:00 and 05:00; outside that the service only listens for adverts
+INFO meshauth.service: Connected to companion 'MeshAuth'
+```
+
+Uden for tidsvinduet sender tjenesten intet. Den lytter kun efter adverts og gemmer ruter i `data/path_cache.json`.
+
+## 6. Kør kommandoerne manuelt
+
+Kommandoerne bruger samme forbindelse til noden som tjenesten. **Stop derfor tjenesten først**, ellers kæmper de to om noden:
+
+```bash
+docker compose stop
+docker compose run --rm meshauth paths              # hvilke rækker har en kendt rute
+docker compose run --rm meshauth listen 30          # vis adverts i 30 minutter
+docker compose run --rm meshauth ask <public_key>   # hent én repeaters owner info
+docker compose run --rm meshauth check-now          # tjek alle ventende rækker nu
+docker compose start
+```
+
+`paths` taler ikke med noden, så den kan køres, mens tjenesten kører.
+
+## 7. USB i stedet for TCP (valgfrit)
+
+1. Find enheden: `ls /dev/serial/by-id/`. Brug gerne den lange `by-id`-sti, den ændrer sig ikke ved genstart.
+2. Sæt i `.env`: `MESH_CONNECTION=serial` og `MESH_SERIAL_PORT=/dev/ttyUSB0`.
+3. Fjern `#` foran `devices:` og `group_add:` i `docker-compose.yml`, og ret enhedsstien.
+4. `docker compose up -d`.
+
+## 8. Opdatering
+
+```bash
+git pull                       # hvis projektet ligger i git
+docker compose up -d --build
+```
+
+`data/` og `.env` røres ikke ved en opdatering.
+
+## Fejlfinding
+
+| Symptom | Årsag / løsning |
+|---|---|
+| `Companion error: … Connection refused` | Forkert IP/port, eller en anden klient er forbundet til noden. |
+| `Retrying in …s` igen og igen | Noden er ikke tilgængelig. Tjek med `nc -vz` fra trin 0. |
+| `Permission denied: '/data/…'` | `data/` ejes af en anden bruger. Kør `sudo chown -R $(id -u):$(id -g) data` eller sæt `UID`/`GID` (trin 4). |
+| Tjekket starter på et forkert tidspunkt | Forkert `TZ`. Sæt `TZ=…` i miljøet eller i `docker-compose.yml`. |
+| Mange `no_answer` | Ingen rute kendt endnu (se `paths`), repeateren er på gammel firmware, eller ruten har ændret sig. Lad tjenesten lytte et døgn. |
+
+## Senere: Proxmox LXC
+
+Den samme opsætning kan køre i en LXC med Docker installeret: kopiér mappen derover, inklusive `.env` og `data/`. Alternativt kan den køre direkte under systemd uden Docker, se `deploy/meshauth.service` og README.

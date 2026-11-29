@@ -1,0 +1,20 @@
+services:
+  meshauth:
+    build: .
+    image: meshauth
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # Inside the container the files always live in /data (= ./data here)
+      ADMINS_CSV: /data/admins.csv
+      PATH_CACHE: /data/path_cache.json
+      TZ: ${TZ:-Europe/Copenhagen}
+    # Run as your own user, so the files in ./data stay yours (and the website's)
+    user: "${UID:-1000}:${GID:-1000}"
+    volumes:
+      - ./data:/data
+    # USB companion instead of TCP: set MESH_CONNECTION=serial in .env and uncomment
+    # devices:
+    #   - /dev/ttyUSB0:/dev/ttyUSB0
+    # group_add:
+    #   - dialout

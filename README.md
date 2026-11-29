@@ -52,7 +52,7 @@ set owner.info <your text> MA-7K3Q-9XPV
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env              # set MESH_HOST (or MESH_CONNECTION=serial)
-cp admins.example.csv admins.csv
+mkdir -p data && cp admins.example.csv data/admins.csv
 ```
 
 **Use a separate companion node.** A companion over TCP usually accepts one client at a time, so this service cannot share a node with MeshDisc or the phone app.
@@ -69,11 +69,20 @@ python -m meshauth paths            # show which rows have a known route
 
 On a fresh install the service knows no routes yet. Let it run at least a day before the first night, or run `listen` for a while. Repeaters often advertise only every few hours.
 
+### With Docker Compose
+
+```bash
+docker compose up -d --build
+docker compose logs -f
+```
+
+The CSV and the route cache live in `./data`. See [DOCKER.md](DOCKER.md) for a step-by-step guide (in Danish).
+
 ### As a systemd service
 
 ```bash
 sudo useradd --system --home-dir /opt/meshauth --shell /usr/sbin/nologin meshauth
-# copy the project to /opt/meshauth, create .venv there, fill in .env, chown -R meshauth: /opt/meshauth
+# copy the project to /opt/meshauth, create .venv and data/ there, fill in .env, chown -R meshauth: /opt/meshauth
 sudo install -m 644 deploy/meshauth.service /etc/systemd/system/
 sudo systemctl enable --now meshauth
 journalctl -u meshauth -f

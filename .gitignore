@@ -6,3 +6,4 @@ admins.csv
 *.lock
 path_cache.json
 .*.tmp
+data/
